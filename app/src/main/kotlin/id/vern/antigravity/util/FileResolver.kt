@@ -28,12 +28,27 @@ object FileResolver {
             is NativeFileResolveResult.Found -> File(res.path)
             NativeFileResolveResult.NotFound -> null
             NativeFileResolveResult.Unavailable -> {
-                dir.walkTopDown()
-                    .onEnter { it.name !in EXCLUDED_DIRS }
+                var normTarget = trimmed.replace('\\', '/').trim('/')
+                while (normTarget.startsWith("./")) {
+                    normTarget = normTarget.removePrefix("./")
+                }
+                val suffixNorm = "/$normTarget"
+                val allowExcludedSegments = normTarget.split('/').filter { it.isNotEmpty() }.toSet()
+                var basenameMatch: File? = null
+                val walked = dir.walkTopDown()
+                    .onEnter { it.name !in EXCLUDED_DIRS || it.name in allowExcludedSegments }
                     .maxDepth(8)
-                    .firstOrNull {
-                        it.isFile && (it.name.equals(targetName, ignoreCase = true) || it.absolutePath.endsWith(trimmed))
+                for (f in walked) {
+                    if (!f.isFile) continue
+                    val normPath = f.absolutePath.replace('\\', '/')
+                    if (normPath.endsWith(suffixNorm)) {
+                        return f
                     }
+                    if (basenameMatch == null && f.name.equals(targetName, ignoreCase = true)) {
+                        basenameMatch = f
+                    }
+                }
+                basenameMatch
             }
         }
     }

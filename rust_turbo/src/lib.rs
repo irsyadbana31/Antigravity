@@ -1106,7 +1106,7 @@ pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nat
 
 #[no_mangle]
 pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeAcpStreamFeed(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     handle: jlong,
     bytes: JByteArray,
