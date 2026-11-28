@@ -1,11 +1,15 @@
-use jni::objects::{JClass, JString};
-use jni::sys::{jint, jlong, jstring};
+use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::{jboolean, jbyte, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use memchr::memmem;
 use serde_json::Value;
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write as IoWrite};
+
+mod acp_stream;
+mod terminal_pipeline;
+mod workspace_search;
 
 fn append_record(out: &mut String, tag: char, meta: &str, body: &str) {
     let meta_utf16 = meta.encode_utf16().count();
@@ -438,7 +442,7 @@ fn patch_core_binary(path: &str) -> Result<i32, std::io::Error> {
 }
 
 /// Zero-regex O(n) ANSI escape & carriage-return stripper matching TerminalSessionManager.ANSI_REGEX.
-fn strip_ansi_fast(input: &str) -> String {
+pub(crate) fn strip_ansi_fast(input: &str) -> String {
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut out = Vec::with_capacity(len);
@@ -1016,9 +1020,155 @@ pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nat
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    match env.new_string("antigravity-turbo-rust 1.3.0 (native)") {
+    match env.new_string("antigravity-turbo-rust 1.4.0 (native)") {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeSearchWorkspaceFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    root_dir: JString,
+    query: JString,
+    max_depth: jint,
+    max_results: jint,
+) -> jstring {
+    let root: String = match env.get_string(&root_dir) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let q: String = match env.get_string(&query) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let depth = if max_depth <= 0 { 6 } else { max_depth as usize };
+    let limit = if max_results <= 0 { 15 } else { max_results as usize };
+    let out = workspace_search::search_workspace_files(&root, &q, depth, limit);
+    match env.new_string(out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeResolveFileInRoot(
+    mut env: JNIEnv,
+    _class: JClass,
+    root_dir: JString,
+    path_or_name: JString,
+    max_depth: jint,
+) -> jstring {
+    let root: String = match env.get_string(&root_dir) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let target: String = match env.get_string(&path_or_name) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let depth = if max_depth <= 0 { 8 } else { max_depth as usize };
+    // Empty string signals searched-and-not-found cleanly without triggering Kotlin fallback re-walk;
+    // null is reserved strictly for JNI / native errors.
+    let resolved = workspace_search::resolve_file_in_root(&root, &target, depth).unwrap_or_default();
+    match env.new_string(resolved) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeProcessTerminalChunk(
+    mut env: JNIEnv,
+    _class: JClass,
+    chunk: JString,
+    flush_final: jboolean,
+) -> jstring {
+    let input: String = match env.get_string(&chunk) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let encoded = terminal_pipeline::process_terminal_chunk_fast(&input, flush_final != JNI_FALSE);
+    match env.new_string(encoded) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeAcpStreamCreate(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jlong {
+    Box::into_raw(Box::new(acp_stream::AcpStreamState::new())) as usize as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeAcpStreamFeed(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    bytes: JByteArray,
+    length: jint,
+    expected_id: jint,
+) -> jstring {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let state = unsafe { &mut *(handle as usize as *mut acp_stream::AcpStreamState) };
+    let arr_len = match env.get_array_length(&bytes) {
+        Ok(n) if n >= 0 => n as usize,
+        _ => return std::ptr::null_mut(),
+    };
+    let take_len = if length <= 0 {
+        0
+    } else {
+        (length as usize).min(arr_len)
+    };
+    let encoded = if take_len == 0 {
+        state.feed(&[], expected_id as i64)
+    } else {
+        let mut tmp: Vec<jbyte> = vec![0; take_len];
+        if env.get_byte_array_region(&bytes, 0, &mut tmp).is_err() {
+            return std::ptr::null_mut();
+        }
+        let chunk = unsafe { std::slice::from_raw_parts(tmp.as_ptr() as *const u8, take_len) };
+        state.feed(chunk, expected_id as i64)
+    };
+    match env.new_string(encoded) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeAcpStreamHasPending(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let state = unsafe { &*(handle as usize as *const acp_stream::AcpStreamState) };
+    if state.has_pending_lines() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeAcpStreamDestroy(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe {
+            drop(Box::from_raw(handle as usize as *mut acp_stream::AcpStreamState));
+        }
     }
 }
 
@@ -1244,5 +1394,103 @@ mod tests {
             let mask = get_tid_affinity(pid);
             assert!(mask > 0);
         }
+    }
+
+    #[test]
+    fn benchmark_phase2_hot_paths_quantified() {
+        use std::time::Instant;
+
+        // 1. 10,000-line ACP JSON-RPC stream fed in 16 KB chunks
+        let mut acp_payload = String::with_capacity(1_800_000);
+        for i in 0..9_999 {
+            if i % 100 == 0 {
+                let _ = writeln!(
+                    acp_payload,
+                    r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"tool_call","toolCallId":"tc-{}","title":"run_command","status":"completed","rawInput":{{"CommandLine":"echo ok"}},"rawOutput":"ok"}}}}}}"#,
+                    i
+                );
+            } else if i % 3 == 0 {
+                let _ = writeln!(
+                    acp_payload,
+                    r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"agent_thought_chunk","content":{{"text":"analyzing step {} 🚀 "}}}}}}}}"#,
+                    i
+                );
+            } else {
+                let _ = writeln!(
+                    acp_payload,
+                    r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","content":{{"text":"chunk-{} "}}}}}}}}"#,
+                    i
+                );
+            }
+        }
+        acp_payload.push_str(r#"{"jsonrpc":"2.0","id":99,"result":{"stopReason":"end_turn"}}"#);
+        acp_payload.push('\n');
+
+        let t_acp = Instant::now();
+        let mut state = acp_stream::AcpStreamState::new();
+        let mut acp_out_bytes = 0usize;
+        for chunk in acp_payload.as_bytes().chunks(16_384) {
+            acp_out_bytes += state.feed(chunk, 99).len();
+        }
+        let acp_ms = t_acp.elapsed().as_secs_f64() * 1000.0;
+        assert!(acp_out_bytes > 100);
+        assert!(!state.has_pending_lines());
+        assert!(acp_ms < 10_000.0, "ACP 10k benchmark took too long: {acp_ms:.2}ms");
+
+        // 2. Large ~100 KB Markdown document
+        let section = "### Bagian Analisis\n\nParagraf pembuka dengan #tag biasa dan teks cukup panjang.\n\n| Modul | Latency | Status |\n| :--- | :---: | ---: |\n| Rust JNI | 12ms | OK 🚀 |\n\n- [x] Selesai\n\n```rust\nfn fast() -> u32 { 42 }\n```\n\n";
+        let big_md = section.repeat(480);
+        let t_md = Instant::now();
+        let md_encoded = parse_markdown_fast(&big_md);
+        let md_ms = t_md.elapsed().as_secs_f64() * 1000.0;
+        assert!(md_encoded.len() > 10_000);
+        assert!(md_ms < 5_000.0, "Markdown ~100KB benchmark took too long: {md_ms:.2}ms");
+
+        // 3. 10,000-line ANSI + progress-bar terminal burst
+        let mut term_payload = String::with_capacity(600_000);
+        for i in 0..10_000 {
+            if i % 10 == 9 {
+                let _ = writeln!(term_payload, "\x1B[32mPASS\x1B[0m step {}", i);
+            } else {
+                let _ = write!(term_payload, "\x1B[33m{}%\r", i % 100);
+            }
+        }
+        let t_term = Instant::now();
+        let term_out = terminal_pipeline::process_terminal_chunk_fast(&term_payload, true);
+        let term_ms = t_term.elapsed().as_secs_f64() * 1000.0;
+        assert!(term_out.contains("PASS step 9999"));
+        assert!(term_ms < 5_000.0, "Terminal 10k benchmark took too long: {term_ms:.2}ms");
+
+        // 4. 1,000-file nested workspace search + resolve
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let ws = std::env::temp_dir().join(format!("agy_bench_ws_{}", ts));
+        fs::create_dir_all(ws.join(".git/objects")).unwrap();
+        fs::create_dir_all(ws.join("node_modules/dep")).unwrap();
+        for g in 0..20 {
+            let dir = ws.join(format!("src/module_{:02}", g));
+            fs::create_dir_all(&dir).unwrap();
+            for f in 0..50 {
+                fs::write(dir.join(format!("file_{:02}.kt", f)), "x").unwrap();
+            }
+        }
+        fs::write(ws.join("src/module_15/TargetNeedle.kt"), "needle").unwrap();
+        let ws_str = ws.to_str().unwrap();
+
+        let t_ws = Instant::now();
+        let hits = workspace_search::search_workspace_files(ws_str, "TargetNeedle", 6, 15);
+        let resolved = workspace_search::resolve_file_in_root(ws_str, "TargetNeedle.kt", 8);
+        let ws_ms = t_ws.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(hits.lines().next(), Some("src/module_15/TargetNeedle.kt"));
+        assert!(resolved.unwrap().ends_with("src/module_15/TargetNeedle.kt"));
+        assert!(ws_ms < 5_000.0, "Workspace 1k benchmark took too long: {ws_ms:.2}ms");
+        let _ = fs::remove_dir_all(&ws);
+
+        println!(
+            "[BENCH] acp_10k={:.2}ms | md_100kb={:.2}ms | term_10k={:.2}ms | ws_1k={:.2}ms",
+            acp_ms, md_ms, term_ms, ws_ms
+        );
     }
 }

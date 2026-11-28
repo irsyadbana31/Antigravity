@@ -2,9 +2,42 @@ package id.vern.antigravity.util
 
 import android.content.Context
 import android.os.Environment
+import id.vern.antigravity.nativebridge.NativeFileResolveResult
+import id.vern.antigravity.nativebridge.RustTurboBridge
 import java.io.File
 
 object FileResolver {
+    private val EXCLUDED_DIRS = setOf(
+        ".git",
+        "build",
+        "node_modules",
+        "target",
+        ".gradle",
+        ".idea",
+        ".venv",
+        "__pycache__",
+        ".cxx",
+        "dist"
+    )
+
+    internal fun searchRoot(dir: File, trimmed: String, targetName: String): File? {
+        if (!dir.isDirectory) return null
+        val candidate = File(dir, trimmed)
+        if (candidate.isFile && candidate.exists()) return candidate
+        return when (val res = RustTurboBridge.resolveFileInRoot(dir.absolutePath, trimmed, maxDepth = 8)) {
+            is NativeFileResolveResult.Found -> File(res.path)
+            NativeFileResolveResult.NotFound -> null
+            NativeFileResolveResult.Unavailable -> {
+                dir.walkTopDown()
+                    .onEnter { it.name !in EXCLUDED_DIRS }
+                    .maxDepth(8)
+                    .firstOrNull {
+                        it.isFile && (it.name.equals(targetName, ignoreCase = true) || it.absolutePath.endsWith(trimmed))
+                    }
+            }
+        }
+    }
+
     fun resolveTargetFile(
         pathOrName: String,
         workspacePath: String?,
@@ -19,26 +52,13 @@ object FileResolver {
         }
 
         if (!workspacePath.isNullOrBlank()) {
-            val wsDir = File(workspacePath)
-            if (wsDir.isDirectory) {
-                val candidate = File(wsDir, trimmed)
-                if (candidate.isFile && candidate.exists()) return candidate
-                val found = wsDir.walkTopDown().maxDepth(8).firstOrNull {
-                    it.isFile && (it.name.equals(direct.name, ignoreCase = true) || it.absolutePath.endsWith(trimmed))
-                }
-                if (found != null) return found
-            }
+            val found = searchRoot(File(workspacePath), trimmed, direct.name)
+            if (found != null) return found
         }
 
         for (pDir in projectList) {
-            if (pDir.isDirectory) {
-                val candidate = File(pDir, trimmed)
-                if (candidate.isFile && candidate.exists()) return candidate
-                val found = pDir.walkTopDown().maxDepth(8).firstOrNull {
-                    it.isFile && (it.name.equals(direct.name, ignoreCase = true) || it.absolutePath.endsWith(trimmed))
-                }
-                if (found != null) return found
-            }
+            val found = searchRoot(pDir, trimmed, direct.name)
+            if (found != null) return found
         }
 
         val commonRoots = listOfNotNull(
@@ -48,12 +68,8 @@ object FileResolver {
             File(context.filesDir, "home")
         )
         for (root in commonRoots) {
-            if (root.isDirectory) {
-                val found = root.walkTopDown().maxDepth(8).firstOrNull {
-                    it.isFile && (it.name.equals(direct.name, ignoreCase = true) || it.absolutePath.endsWith(trimmed))
-                }
-                if (found != null) return found
-            }
+            val found = searchRoot(root, trimmed, direct.name)
+            if (found != null) return found
         }
 
         return direct

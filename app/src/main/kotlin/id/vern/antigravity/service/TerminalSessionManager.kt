@@ -46,8 +46,15 @@ object TerminalSessionManager {
     }
 
     fun clear() {
+        val activeName = currentSessionName.value
+        pendingShellLines.removeIf { it.sessionName == activeName }
+        if (activeName == AGY_SESSION_NAME) {
+            pendingAgyLines.clear()
+        }
         lines.clear()
-        sessionBuffers[currentSessionName.value]?.clear()
+        synchronized(sessionBuffers) {
+            sessionBuffers[activeName]?.clear()
+        }
     }
 
     fun newSession() {
@@ -115,46 +122,103 @@ object TerminalSessionManager {
         return RustTurboBridge.stripAnsi(text) ?: text.replace(ANSI_REGEX, "").trimEnd('\r')
     }
 
-    fun appendLine(text: String, isError: Boolean, isUpdate: Boolean) {
-        val clean = cleanAnsi(text)
-        if (clean.isEmpty() && isUpdate) return
+    private data class PendingShellLine(
+        val sessionName: String,
+        val text: String,
+        val isError: Boolean,
+        val isUpdate: Boolean
+    )
 
-        mainHandler.post {
+    @Volatile
+    private var isShellFlushPending = false
+    private val pendingShellLines = java.util.concurrent.ConcurrentLinkedQueue<PendingShellLine>()
+
+    private fun applyShellLine(
+        list: MutableList<TerminalLine>,
+        text: String,
+        isError: Boolean,
+        isUpdate: Boolean
+    ) {
+        if (isUpdate) {
+            if (list.isNotEmpty() && !list.last().isCommand) {
+                list[list.size - 1] = list.last().copy(text = text, isError = isError)
+            } else {
+                list.add(TerminalLine(text = text, isError = isError))
+            }
+        } else {
+            list.add(TerminalLine(text = text, isError = isError))
+        }
+    }
+
+    private fun scheduleShellFlush() {
+        if (isShellFlushPending) return
+        isShellFlushPending = true
+        mainHandler.postDelayed({
+            isShellFlushPending = false
             try {
-                val currentName = currentSessionName.value
-                val buf = sessionBuffers.getOrPut(currentName) { mutableListOf() }
-                if (isUpdate) {
-                    if (buf.isNotEmpty() && !buf.last().isCommand) {
-                        buf[buf.size - 1] = buf.last().copy(text = clean, isError = isError)
-                    } else {
-                        buf.add(TerminalLine(text = clean, isError = isError))
+                var count = 0
+                val activeName = currentSessionName.value
+                while (!pendingShellLines.isEmpty() && count < 300) {
+                    val op = pendingShellLines.poll() ?: break
+                    synchronized(sessionBuffers) {
+                        val buf = sessionBuffers.getOrPut(op.sessionName) { mutableListOf() }
+                        applyShellLine(buf, op.text, op.isError, op.isUpdate)
+                        if (buf.size > 2000) {
+                            buf.subList(0, buf.size - 2000).clear()
+                        }
                     }
-                } else {
-                    buf.add(TerminalLine(text = clean, isError = isError))
-                }
-                if (buf.size > 2000) {
-                    buf.subList(0, buf.size - 2000).clear()
-                }
-
-                if (isUpdate) {
-                    if (lines.isNotEmpty() && !lines.last().isCommand) {
-                        lines[lines.size - 1] = lines.last().copy(text = clean, isError = isError)
-                    } else {
-                        lines.add(TerminalLine(text = clean, isError = isError))
+                    if (op.sessionName == activeName) {
+                        applyShellLine(lines, op.text, op.isError, op.isUpdate)
                     }
-                } else {
-                    lines.add(TerminalLine(text = clean, isError = isError))
+                    count++
                 }
                 if (lines.size > 50000) {
                     lines.removeRange(0, lines.size - 50000)
                 }
+                if (!pendingShellLines.isEmpty()) {
+                    scheduleShellFlush()
+                }
             } catch (_: Exception) {}
-        }
+        }, 16L)
+    }
+
+    fun appendLine(text: String, isError: Boolean, isUpdate: Boolean) {
+        val clean = cleanAnsi(text)
+        if (clean.isEmpty() && isUpdate) return
+        val targetSession = currentSessionName.value
+        pendingShellLines.add(PendingShellLine(targetSession, clean, isError, isUpdate))
+        scheduleShellFlush()
     }
 
     @Volatile
     private var isAgyFlushPending = false
     private val pendingAgyLines = java.util.concurrent.ConcurrentLinkedQueue<TerminalLine>()
+
+    private fun scheduleAgyFlush() {
+        if (isAgyFlushPending) return
+        isAgyFlushPending = true
+        mainHandler.postDelayed({
+            isAgyFlushPending = false
+            try {
+                if (currentSessionName.value == AGY_SESSION_NAME) {
+                    var count = 0
+                    while (!pendingAgyLines.isEmpty() && count < 200) {
+                        val l = pendingAgyLines.poll() ?: break
+                        lines.add(l)
+                        count++
+                    }
+                    if (lines.size > 50000) {
+                        lines.removeRange(0, lines.size - 50000)
+                    }
+                    if (!pendingAgyLines.isEmpty()) {
+                        scheduleAgyFlush()
+                    }
+                } else {
+                    pendingAgyLines.clear()
+                }
+            } catch (_: Exception) {}
+        }, 30L)
+    }
 
     fun appendAgyLine(text: String, isError: Boolean = false, isCommand: Boolean = false) {
         val clean = cleanAnsi(text)
@@ -175,30 +239,8 @@ object TerminalSessionManager {
             }
         }
 
-        if (currentSessionName.value == AGY_SESSION_NAME && !isAgyFlushPending) {
-            isAgyFlushPending = true
-            mainHandler.postDelayed({
-                isAgyFlushPending = false
-                try {
-                    if (currentSessionName.value == AGY_SESSION_NAME) {
-                        var count = 0
-                        while (!pendingAgyLines.isEmpty() && count < 200) {
-                            val l = pendingAgyLines.poll() ?: break
-                            lines.add(l)
-                            count++
-                        }
-                        if (lines.size > 50000) {
-                            lines.removeRange(0, lines.size - 50000)
-                        }
-                        if (!pendingAgyLines.isEmpty()) {
-                            isAgyFlushPending = true
-                            mainHandler.postDelayed({ appendAgyLine("") }, 30L)
-                        }
-                    } else {
-                        pendingAgyLines.clear()
-                    }
-                } catch (_: Exception) {}
-            }, 30L)
+        if (currentSessionName.value == AGY_SESSION_NAME) {
+            scheduleAgyFlush()
         }
     }
 

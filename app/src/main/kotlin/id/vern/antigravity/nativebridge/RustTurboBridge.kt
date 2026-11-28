@@ -2,8 +2,41 @@ package id.vern.antigravity.nativebridge
 
 import android.util.Log
 import id.vern.antigravity.ui.components.MarkdownElement
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicLong
+
+data class NativeTerminalEvent(
+    val text: String,
+    val isUpdate: Boolean
+)
+
+data class NativeTerminalChunkResult(
+    val events: List<NativeTerminalEvent>,
+    val carryOver: String
+)
+
+sealed class NativeAcpEvent {
+    data class Thought(val text: String) : NativeAcpEvent()
+    data class Message(val text: String) : NativeAcpEvent()
+    data class ToolUpdate(
+        val toolCallId: String?,
+        val toolName: String,
+        val state: String,
+        val argsJson: String?,
+        val output: String?
+    ) : NativeAcpEvent()
+    data class Response(val id: Int, val rawJson: String) : NativeAcpEvent()
+}
+
+sealed class NativeFileResolveResult {
+    data class Found(val path: String) : NativeFileResolveResult()
+    object NotFound : NativeFileResolveResult()
+    object Unavailable : NativeFileResolveResult()
+}
 
 data class NativeAcpBatchRecord(
     val tag: Char,
@@ -132,6 +165,44 @@ object RustTurboBridge {
 
     @JvmStatic
     private external fun nativeEngineVersion(): String?
+
+    @JvmStatic
+    private external fun nativeSearchWorkspaceFiles(
+        rootDir: String,
+        query: String,
+        maxDepth: Int,
+        maxResults: Int
+    ): String?
+
+    @JvmStatic
+    private external fun nativeResolveFileInRoot(
+        rootDir: String,
+        pathOrName: String,
+        maxDepth: Int
+    ): String?
+
+    @JvmStatic
+    private external fun nativeProcessTerminalChunk(
+        chunk: String,
+        flushFinal: Boolean
+    ): String?
+
+    @JvmStatic
+    private external fun nativeAcpStreamCreate(): Long
+
+    @JvmStatic
+    private external fun nativeAcpStreamFeed(
+        handle: Long,
+        bytes: ByteArray,
+        length: Int,
+        expectedId: Int
+    ): String?
+
+    @JvmStatic
+    private external fun nativeAcpStreamHasPending(handle: Long): Boolean
+
+    @JvmStatic
+    private external fun nativeAcpStreamDestroy(handle: Long)
 
     fun statusSummary(): String {
         if (!isLoaded) return "Kotlin fallback (native lib not loaded)"
@@ -558,5 +629,509 @@ object RustTurboBridge {
             }
         }
         return result
+    }
+
+    internal fun recordNativeCall() {
+        nativeCallCount.incrementAndGet()
+    }
+
+    internal fun recordFallbackCall() {
+        fallbackCallCount.incrementAndGet()
+    }
+
+    internal fun feedNativeAcpStream(
+        handle: Long,
+        bytes: ByteArray,
+        length: Int,
+        expectedId: Int
+    ): String? = nativeAcpStreamFeed(handle, bytes, length, expectedId)
+
+    internal fun hasNativeAcpStreamPending(handle: Long): Boolean =
+        nativeAcpStreamHasPending(handle)
+
+    internal fun destroyNativeAcpStream(handle: Long) {
+        nativeAcpStreamDestroy(handle)
+    }
+
+    fun searchWorkspaceFiles(
+        rootDir: String,
+        query: String,
+        maxDepth: Int = 6,
+        maxResults: Int = 15
+    ): List<String>? {
+        if (!isLoaded) {
+            fallbackCallCount.incrementAndGet()
+            return null
+        }
+        return try {
+            val raw = nativeSearchWorkspaceFiles(rootDir, query, maxDepth, maxResults)
+            if (raw == null) {
+                fallbackCallCount.incrementAndGet()
+                null
+            } else {
+                nativeCallCount.incrementAndGet()
+                if (raw.isEmpty()) emptyList() else raw.split('\n').filter { it.isNotEmpty() }
+            }
+        } catch (t: Throwable) {
+            fallbackCallCount.incrementAndGet()
+            Log.w(TAG, "nativeSearchWorkspaceFiles failed, falling back to Kotlin: ${t.message}")
+            null
+        }
+    }
+
+    fun resolveFileInRoot(
+        rootDir: String,
+        pathOrName: String,
+        maxDepth: Int = 8
+    ): NativeFileResolveResult {
+        if (!isLoaded) {
+            fallbackCallCount.incrementAndGet()
+            return NativeFileResolveResult.Unavailable
+        }
+        return try {
+            val raw = nativeResolveFileInRoot(rootDir, pathOrName, maxDepth)
+            if (raw == null) {
+                fallbackCallCount.incrementAndGet()
+                NativeFileResolveResult.Unavailable
+            } else {
+                nativeCallCount.incrementAndGet()
+                if (raw.isEmpty()) NativeFileResolveResult.NotFound else NativeFileResolveResult.Found(raw)
+            }
+        } catch (t: Throwable) {
+            fallbackCallCount.incrementAndGet()
+            Log.w(TAG, "nativeResolveFileInRoot failed, falling back to Kotlin: ${t.message}")
+            NativeFileResolveResult.Unavailable
+        }
+    }
+
+    fun processTerminalChunk(chunk: String, flushFinal: Boolean): NativeTerminalChunkResult {
+        if (chunk.isEmpty()) {
+            return NativeTerminalChunkResult(emptyList(), "")
+        }
+        if (isLoaded) {
+            val encoded = try {
+                nativeProcessTerminalChunk(chunk, flushFinal)
+            } catch (t: Throwable) {
+                Log.w(TAG, "nativeProcessTerminalChunk failed, falling back to Kotlin: ${t.message}")
+                null
+            }
+            if (encoded != null) {
+                val decoded = decodeTerminalChunkRecords(encoded)
+                if (decoded != null) {
+                    nativeCallCount.incrementAndGet()
+                    return decoded
+                }
+            }
+        }
+        fallbackCallCount.incrementAndGet()
+        return processTerminalChunkKotlinFallback(chunk, flushFinal)
+    }
+
+    internal fun decodeTerminalChunkRecords(encoded: String): NativeTerminalChunkResult? {
+        if (encoded.isEmpty()) return NativeTerminalChunkResult(emptyList(), "")
+        val events = ArrayList<NativeTerminalEvent>(16)
+        var carryOver = ""
+        var cursor = 0
+        val total = encoded.length
+
+        while (cursor < total) {
+            val headerEnd = encoded.indexOf('\n', cursor)
+            if (headerEnd == -1) return null
+            val header = encoded.substring(cursor, headerEnd)
+            cursor = headerEnd + 1
+
+            val spaceIdx = header.indexOf(' ')
+            if (spaceIdx != 1) return null
+            val tag = header[0]
+            val bodyLen = header.substring(2).toIntOrNull() ?: return null
+            if (bodyLen < 0 || cursor + bodyLen > total) return null
+
+            val body = if (bodyLen > 0) encoded.substring(cursor, cursor + bodyLen) else ""
+            cursor += bodyLen
+
+            when (tag) {
+                'N' -> events.add(NativeTerminalEvent(text = body, isUpdate = false))
+                'U' -> events.add(NativeTerminalEvent(text = body, isUpdate = true))
+                'C' -> carryOver = body
+                else -> return null
+            }
+        }
+        return NativeTerminalChunkResult(events = events, carryOver = carryOver)
+    }
+
+    private val TERMINAL_ANSI_FALLBACK_REGEX =
+        Regex("(?:\u001B\\[[0-?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)|\u001B[@-Z\\\\-_])")
+
+    private fun stripAnsiKotlinFallback(text: String): String =
+        if (text.indexOf('\u001B') == -1) text else text.replace(TERMINAL_ANSI_FALLBACK_REGEX, "")
+
+    internal fun processTerminalChunkKotlinFallback(
+        chunk: String,
+        flushFinal: Boolean
+    ): NativeTerminalChunkResult {
+        if (chunk.isEmpty()) return NativeTerminalChunkResult(emptyList(), "")
+        val events = ArrayList<NativeTerminalEvent>(16)
+        var pendingUpdate: String? = null
+        var lineStart = 0
+        var i = 0
+        val len = chunk.length
+
+        fun flushPending() {
+            val upd = pendingUpdate ?: return
+            pendingUpdate = null
+            events.add(NativeTerminalEvent(text = upd, isUpdate = true))
+        }
+
+        while (i < len) {
+            when (chunk[i]) {
+                '\n' -> {
+                    flushPending()
+                    events.add(NativeTerminalEvent(stripAnsiKotlinFallback(chunk.substring(lineStart, i)), isUpdate = false))
+                    i++
+                    lineStart = i
+                }
+                '\r' -> {
+                    if (i + 1 < len) {
+                        if (chunk[i + 1] == '\n') {
+                            flushPending()
+                            events.add(NativeTerminalEvent(stripAnsiKotlinFallback(chunk.substring(lineStart, i)), isUpdate = false))
+                            i += 2
+                            lineStart = i
+                        } else {
+                            val cleaned = stripAnsiKotlinFallback(chunk.substring(lineStart, i))
+                            if (cleaned.isNotEmpty()) pendingUpdate = cleaned
+                            i++
+                            lineStart = i
+                        }
+                    } else if (flushFinal) {
+                        val cleaned = stripAnsiKotlinFallback(chunk.substring(lineStart, i))
+                        if (cleaned.isNotEmpty()) pendingUpdate = cleaned
+                        i++
+                        lineStart = i
+                    } else {
+                        break
+                    }
+                }
+                else -> i++
+            }
+        }
+
+        flushPending()
+        var carryOver = ""
+        if (lineStart < len) {
+            val tail = chunk.substring(lineStart)
+            if (flushFinal) {
+                val cleaned = stripAnsiKotlinFallback(tail)
+                if (cleaned.isNotEmpty()) {
+                    events.add(NativeTerminalEvent(cleaned, isUpdate = false))
+                }
+            } else if (tail.length > 65_536) {
+                if (tail.endsWith('\r')) {
+                    events.add(NativeTerminalEvent(stripAnsiKotlinFallback(tail.dropLast(1)), isUpdate = false))
+                    carryOver = "\r"
+                } else {
+                    events.add(NativeTerminalEvent(stripAnsiKotlinFallback(tail), isUpdate = false))
+                }
+            } else {
+                carryOver = tail
+            }
+        }
+        return NativeTerminalChunkResult(events = events, carryOver = carryOver)
+    }
+
+    fun createAcpStreamDecoder(): AcpStreamDecoder {
+        if (isLoaded) {
+            val handle = try {
+                nativeAcpStreamCreate()
+            } catch (t: Throwable) {
+                Log.w(TAG, "nativeAcpStreamCreate failed, using Kotlin fallback: ${t.message}")
+                0L
+            }
+            if (handle != 0L) {
+                return AcpStreamDecoder(handle)
+            }
+        }
+        return AcpStreamDecoder(0L)
+    }
+
+    internal fun decodeAcpStreamRecords(encoded: String): List<NativeAcpEvent>? {
+        if (encoded.isEmpty()) return emptyList()
+        val result = ArrayList<NativeAcpEvent>(16)
+        var cursor = 0
+        val total = encoded.length
+
+        while (cursor < total) {
+            val headerEnd = encoded.indexOf('\n', cursor)
+            if (headerEnd == -1) return null
+            val header = encoded.substring(cursor, headerEnd)
+            cursor = headerEnd + 1
+            if (header.length < 3 || header[1] != ' ') return null
+
+            val tag = header[0]
+            when (tag) {
+                'T', 'M' -> {
+                    val bodyLen = header.substring(2).toIntOrNull() ?: return null
+                    if (bodyLen < 0 || cursor + bodyLen > total) return null
+                    val body = if (bodyLen > 0) encoded.substring(cursor, cursor + bodyLen) else ""
+                    cursor += bodyLen
+                    result.add(
+                        if (tag == 'T') NativeAcpEvent.Thought(body) else NativeAcpEvent.Message(body)
+                    )
+                }
+                'C' -> {
+                    val parts = header.substring(2).split(' ')
+                    if (parts.size != 5) return null
+                    val idLen = parts[0].toIntOrNull() ?: return null
+                    val nameLen = parts[1].toIntOrNull() ?: return null
+                    val stateLen = parts[2].toIntOrNull() ?: return null
+                    val argsLen = parts[3].toIntOrNull() ?: return null
+                    val outLen = parts[4].toIntOrNull() ?: return null
+                    if (idLen < 0 || nameLen < 0 || stateLen < 0 || argsLen < 0 || outLen < 0) return null
+                    val needed = idLen + nameLen + stateLen + argsLen + outLen
+                    if (cursor + needed > total) return null
+
+                    val callId = if (idLen > 0) encoded.substring(cursor, cursor + idLen) else ""
+                    cursor += idLen
+                    val toolName = if (nameLen > 0) encoded.substring(cursor, cursor + nameLen) else "tool"
+                    cursor += nameLen
+                    val state = if (stateLen > 0) encoded.substring(cursor, cursor + stateLen) else "ACTIVE"
+                    cursor += stateLen
+                    val argsJson = if (argsLen > 0) encoded.substring(cursor, cursor + argsLen) else ""
+                    cursor += argsLen
+                    val outputText = if (outLen > 0) encoded.substring(cursor, cursor + outLen) else ""
+                    cursor += outLen
+
+                    result.add(
+                        NativeAcpEvent.ToolUpdate(
+                            toolCallId = callId.ifEmpty { null },
+                            toolName = toolName.ifEmpty { "tool" },
+                            state = state.ifEmpty { "ACTIVE" },
+                            argsJson = argsJson.ifEmpty { null },
+                            output = outputText.ifEmpty { null }
+                        )
+                    )
+                }
+                'R' -> {
+                    val secondSpace = header.indexOf(' ', 2)
+                    if (secondSpace == -1) return null
+                    val id = header.substring(2, secondSpace).toIntOrNull() ?: return null
+                    val rawLen = header.substring(secondSpace + 1).toIntOrNull() ?: return null
+                    if (rawLen < 0 || cursor + rawLen > total) return null
+                    val rawJson = if (rawLen > 0) encoded.substring(cursor, cursor + rawLen) else ""
+                    cursor += rawLen
+                    result.add(NativeAcpEvent.Response(id = id, rawJson = rawJson))
+                }
+                else -> return null
+            }
+        }
+        return result
+    }
+}
+
+/**
+ * Thread-safe byte-buffered decoder for `agy acp` stdout streams.
+ * Backed by native Rust state when available, with an identical Kotlin fallback.
+ */
+class AcpStreamDecoder internal constructor(
+    initialHandle: Long
+) : Closeable {
+    private val lock = Any()
+    private var nativeHandle: Long = initialHandle
+    private var closed: Boolean = false
+    private val fallbackBuf = ByteArrayOutputStream()
+
+    fun feed(bytes: ByteArray, length: Int, expectedId: Int): List<NativeAcpEvent> {
+        val safeLen = length.coerceIn(0, bytes.size)
+        synchronized(lock) {
+            if (closed) return emptyList()
+            val handle = nativeHandle
+            if (handle != 0L) {
+                val encoded = try {
+                    RustTurboBridge.feedNativeAcpStream(handle, bytes, safeLen, expectedId)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (encoded != null) {
+                    val decoded = RustTurboBridge.decodeAcpStreamRecords(encoded)
+                    if (decoded != null) {
+                        RustTurboBridge.recordNativeCall()
+                        return decoded
+                    }
+                }
+            }
+            RustTurboBridge.recordFallbackCall()
+            return feedKotlinFallbackLocked(bytes, safeLen, expectedId)
+        }
+    }
+
+    fun hasPendingLines(): Boolean {
+        synchronized(lock) {
+            if (closed) return false
+            val handle = nativeHandle
+            if (handle != 0L) {
+                try {
+                    return RustTurboBridge.hasNativeAcpStreamPending(handle)
+                } catch (_: Throwable) {}
+            }
+            val arr = fallbackBuf.toByteArray()
+            for (b in arr) {
+                if (b == '\n'.code.toByte()) return true
+            }
+            return false
+        }
+    }
+
+    override fun close() {
+        val handleToDestroy: Long
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            handleToDestroy = nativeHandle
+            nativeHandle = 0L
+            fallbackBuf.reset()
+        }
+        if (handleToDestroy != 0L) {
+            try {
+                RustTurboBridge.destroyNativeAcpStream(handleToDestroy)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun feedKotlinFallbackLocked(
+        bytes: ByteArray,
+        safeLen: Int,
+        expectedId: Int
+    ): List<NativeAcpEvent> {
+        if (safeLen > 0) {
+            fallbackBuf.write(bytes, 0, safeLen)
+        }
+        val buf = fallbackBuf.toByteArray()
+        val events = ArrayList<NativeAcpEvent>(16)
+        var pendingTag: Char? = null
+        val pendingText = StringBuilder()
+
+        fun flushPending() {
+            val tag = pendingTag ?: return
+            pendingTag = null
+            if (pendingText.isNotEmpty()) {
+                val txt = pendingText.toString()
+                events.add(if (tag == 'T') NativeAcpEvent.Thought(txt) else NativeAcpEvent.Message(txt))
+                pendingText.clear()
+            }
+        }
+
+        var pos = 0
+        var consumed = 0
+        while (pos < buf.size) {
+            var nlIdx = -1
+            for (k in pos until buf.size) {
+                if (buf[k] == '\n'.code.toByte()) {
+                    nlIdx = k
+                    break
+                }
+            }
+            if (nlIdx == -1) break
+
+            val lineStr = String(buf, pos, nlIdx - pos, StandardCharsets.UTF_8).trim()
+            pos = nlIdx + 1
+            consumed = pos
+            if (!lineStr.startsWith("{")) continue
+
+            val obj = try {
+                JSONObject(lineStr)
+            } catch (_: Exception) {
+                continue
+            }
+
+            if (obj.has("method")) {
+                if (obj.optString("method") == "session/update") {
+                    val upd = obj.optJSONObject("params")?.optJSONObject("update") ?: continue
+                    when (upd.optString("sessionUpdate")) {
+                        "agent_thought_chunk" -> {
+                            val chunk = upd.optJSONObject("content")?.optString("text", "") ?: ""
+                            if (chunk.isNotEmpty()) {
+                                if (pendingTag != 'T') {
+                                    flushPending()
+                                    pendingTag = 'T'
+                                }
+                                pendingText.append(chunk)
+                            }
+                        }
+                        "agent_message_chunk" -> {
+                            val chunk = upd.optJSONObject("content")?.optString("text", "") ?: ""
+                            if (chunk.isNotEmpty()) {
+                                if (pendingTag != 'M') {
+                                    flushPending()
+                                    pendingTag = 'M'
+                                }
+                                pendingText.append(chunk)
+                            }
+                        }
+                        "tool_call", "tool_call_update" -> {
+                            flushPending()
+                            events.add(extractToolEventFallback(upd))
+                        }
+                    }
+                }
+                continue
+            }
+
+            if (obj.has("id")) {
+                val idVal = obj.optInt("id", Int.MIN_VALUE)
+                if (idVal != Int.MIN_VALUE && (expectedId <= 0 || idVal == expectedId)) {
+                    flushPending()
+                    events.add(NativeAcpEvent.Response(id = idVal, rawJson = lineStr))
+                    break
+                }
+            }
+        }
+
+        flushPending()
+        if (consumed > 0) {
+            fallbackBuf.reset()
+            if (consumed < buf.size) {
+                fallbackBuf.write(buf, consumed, buf.size - consumed)
+            }
+        }
+        return events
+    }
+
+    private fun extractToolEventFallback(upd: JSONObject): NativeAcpEvent.ToolUpdate {
+        val toolCallId = upd.optString("toolCallId").ifBlank { upd.optString("id") }.ifBlank { null }
+        val toolName = upd.optString("name").ifBlank { upd.optString("title") }.ifBlank { "tool" }
+        val status = upd.optString("status").lowercase()
+        val state = if (status == "completed" || status == "failed" || status == "cancelled" || status == "done") {
+            "DONE"
+        } else {
+            "ACTIVE"
+        }
+        val argsObj = upd.optJSONObject("args") ?: upd.optJSONObject("rawInput") ?: upd.optJSONObject("parameters")
+        val argsJson = argsObj?.toString()?.ifBlank { null }
+        val outputText = extractToolOutputFallback(upd)
+        return NativeAcpEvent.ToolUpdate(
+            toolCallId = toolCallId,
+            toolName = toolName,
+            state = state,
+            argsJson = argsJson,
+            output = outputText
+        )
+    }
+
+    private fun extractToolOutputFallback(upd: JSONObject): String? {
+        val rawOut = upd.optString("output").ifBlank { upd.optString("rawOutput") }
+        if (rawOut.isNotBlank()) return rawOut
+        val contentArr = upd.optJSONArray("content") ?: return null
+        val sb = StringBuilder()
+        for (i in 0 until contentArr.length()) {
+            val item = contentArr.optJSONObject(i) ?: continue
+            val text = item.optString("text").ifBlank {
+                item.optJSONObject("content")?.optString("text") ?: ""
+            }
+            if (text.isNotBlank()) {
+                if (sb.isNotEmpty()) sb.append("\n")
+                sb.append(text)
+            }
+        }
+        return sb.toString().ifBlank { null }
     }
 }

@@ -71,6 +71,7 @@ import id.vern.antigravity.gateway.ShizukuStatusSnapshot
 import id.vern.antigravity.install.BootstrapInstaller
 import id.vern.antigravity.install.CoreUpdateManager
 import id.vern.antigravity.install.CoreUpdateInfo
+import id.vern.antigravity.nativebridge.RustTurboBridge
 import id.vern.antigravity.oauth.OAuthManager
 import id.vern.antigravity.oauth.AccountManager
 import id.vern.antigravity.oauth.StoredAccount
@@ -1778,28 +1779,43 @@ class AntigravityViewModel : ViewModel() {
     fun getWorkspaceFiles(query: String = ""): List<String> {
         val rootPath = workspacePath.value
         val rootDir = if (!rootPath.isNullOrEmpty()) File(rootPath) else null
-        val result = mutableListOf<String>()
+        var result: List<String> = emptyList()
 
         if (rootDir != null && rootDir.exists() && rootDir.isDirectory) {
-            try {
-                fun scan(dir: File, depth: Int) {
-                    if (depth > 4 || result.size > 50) return
-                    dir.listFiles()?.forEach { file ->
-                        if (file.name.startsWith(".") || file.name == "build" || file.name == "node_modules" || file.name == ".git") return@forEach
-                        val relPath = file.relativeTo(rootDir).path
-                        if (query.isBlank() || relPath.contains(query, ignoreCase = true) || file.name.contains(query, ignoreCase = true)) {
-                            result.add(relPath)
+            val nativeHits = RustTurboBridge.searchWorkspaceFiles(
+                rootDir = rootDir.absolutePath,
+                query = query,
+                maxDepth = 6,
+                maxResults = 15
+            )
+            if (nativeHits != null) {
+                result = nativeHits
+            } else {
+                val fallback = mutableListOf<String>()
+                try {
+                    val skipped = setOf("build", "node_modules", ".git", "target", ".gradle", "__pycache__", ".venv")
+                    fun scan(dir: File, depth: Int) {
+                        if (depth > 4 || fallback.size > 50) return
+                        dir.listFiles()?.forEach { file ->
+                            if (file.name.startsWith(".") || file.name in skipped) return@forEach
+                            val relPath = file.relativeTo(rootDir).path
+                            if (query.isBlank() || relPath.contains(query, ignoreCase = true) || file.name.contains(query, ignoreCase = true)) {
+                                fallback.add(relPath)
+                            }
+                            if (file.isDirectory) scan(file, depth + 1)
                         }
-                        if (file.isDirectory) scan(file, depth + 1)
                     }
-                }
-                scan(rootDir, 0)
-            } catch (e: Exception) {}
+                    scan(rootDir, 0)
+                } catch (_: Exception) {}
+                result = fallback
+            }
         }
         if (result.isEmpty()) {
+            val defaults = mutableListOf<String>()
             listOf("README.md", "build.gradle.kts", "AndroidManifest.xml", "settings.gradle.kts", "package.json").forEach {
-                if (query.isBlank() || it.contains(query, ignoreCase = true)) result.add(it)
+                if (query.isBlank() || it.contains(query, ignoreCase = true)) defaults.add(it)
             }
+            return defaults.take(15)
         }
         return result.take(15)
     }

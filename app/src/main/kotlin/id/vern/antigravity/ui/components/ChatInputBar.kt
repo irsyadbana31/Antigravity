@@ -77,8 +77,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -334,13 +337,23 @@ fun ChatInputBar(
 
     Column(modifier = modifier) {
 
+        val matchingFiles by produceState<List<MentionItem>>(
+            initialValue = emptyList(),
+            key1 = showMentions,
+            key2 = atQuery
+        ) {
+            value = if (showMentions) {
+                withContext(Dispatchers.IO) {
+                    onGetWorkspaceFiles(atQuery).take(8).map { path ->
+                        MentionItem(path, R.string.chat_mention_file, Icons.Default.Description, isFile = true)
+                    }
+                }
+            } else {
+                emptyList()
+            }
+        }
         AnimatedVisibility(visible = showMentions) {
             val matchingBuiltins = defaultMentions.filter { it.token.contains(atQuery) }
-            val matchingFiles = remember(atQuery) {
-                onGetWorkspaceFiles(atQuery).take(8).map { path ->
-                    MentionItem(path, R.string.chat_mention_file, Icons.Default.Description, isFile = true)
-                }
-            }
             val allMentions = matchingBuiltins + matchingFiles
 
             if (allMentions.isNotEmpty()) {

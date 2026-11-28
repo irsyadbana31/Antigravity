@@ -2,14 +2,22 @@ package id.vern.antigravity.nativebridge
 
 import id.vern.antigravity.ui.components.MarkdownElement
 import id.vern.antigravity.ui.components.parseMarkdown
+import id.vern.antigravity.util.FileResolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.charset.StandardCharsets
 
 class RustTurboBridgeTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun computeTopologyFromFreqs_selectsAllNonLittleCoresOnTriClusterDimensity() {
@@ -153,5 +161,185 @@ class RustTurboBridgeTest {
         assertEquals(fromKotlin, fromNativeDecoder)
         assertTrue(fromKotlin.any { it is MarkdownElement.Table })
         assertTrue(fromKotlin.any { it is MarkdownElement.TaskItem && it.checked })
+    }
+
+    @Test
+    fun decodeTerminalChunkRecords_parsesNormalUpdatesCarryAndRejectsCorrupt() {
+        val upd = "50% 🚀"
+        val line = "PASS"
+        val carry = "\u001B[3"
+        val encoded = buildString {
+            append("U ${upd.length}\n").append(upd)
+            append("N ${line.length}\n").append(line)
+            append("C ${carry.length}\n").append(carry)
+        }
+        val decoded = RustTurboBridge.decodeTerminalChunkRecords(encoded)
+        assertNotNull(decoded)
+        assertEquals(
+            listOf(
+                NativeTerminalEvent(upd, isUpdate = true),
+                NativeTerminalEvent(line, isUpdate = false)
+            ),
+            decoded!!.events
+        )
+        assertEquals(carry, decoded.carryOver)
+        assertNull(RustTurboBridge.decodeTerminalChunkRecords("N 999\nshort"))
+        assertNull(RustTurboBridge.decodeTerminalChunkRecords("X 1\na"))
+    }
+
+    @Test
+    fun processTerminalChunkKotlinFallback_coalescesProgressStripsAnsiAndPreservesSplitChunks() {
+        val first = RustTurboBridge.processTerminalChunkKotlinFallback(
+            "\u001B[33m10%\r50%\r100% 🚀\r\u001B[32mDone\u001B[0m\r\nwait\r",
+            flushFinal = false
+        )
+        assertEquals(
+            listOf(
+                NativeTerminalEvent("100% 🚀", isUpdate = true),
+                NativeTerminalEvent("Done", isUpdate = false)
+            ),
+            first.events
+        )
+        assertEquals("wait\r", first.carryOver)
+
+        val second = RustTurboBridge.processTerminalChunkKotlinFallback(
+            first.carryOver + "\n\u001B[3",
+            flushFinal = false
+        )
+        assertEquals(listOf(NativeTerminalEvent("wait", isUpdate = false)), second.events)
+        assertEquals("\u001B[3", second.carryOver)
+
+        val third = RustTurboBridge.processTerminalChunkKotlinFallback(
+            second.carryOver + "2mOK\u001B[0m",
+            flushFinal = true
+        )
+        assertEquals(listOf(NativeTerminalEvent("OK", isUpdate = false)), third.events)
+        assertEquals("", third.carryOver)
+    }
+
+    @Test
+    fun decodeAcpStreamRecords_parsesThoughtMessageToolAndResponseWithUnicode() {
+        val thought = "analisa 🚀"
+        val id = "tc-1"
+        val name = "run_command"
+        val state = "DONE"
+        val args = """{"CommandLine":"ls"}"""
+        val out = "ok\nline2"
+        val msg = "siap"
+        val respJson = """{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}"""
+
+        val encoded = buildString {
+            append("T ${thought.length}\n").append(thought)
+            append("C ${id.length} ${name.length} ${state.length} ${args.length} ${out.length}\n")
+            append(id).append(name).append(state).append(args).append(out)
+            append("M ${msg.length}\n").append(msg)
+            append("R 7 ${respJson.length}\n").append(respJson)
+        }
+
+        val decoded = RustTurboBridge.decodeAcpStreamRecords(encoded)
+        assertNotNull(decoded)
+        assertEquals(
+            listOf(
+                NativeAcpEvent.Thought(thought),
+                NativeAcpEvent.ToolUpdate(id, name, state, args, out),
+                NativeAcpEvent.Message(msg),
+                NativeAcpEvent.Response(7, respJson)
+            ),
+            decoded
+        )
+        assertNull(RustTurboBridge.decodeAcpStreamRecords("C 1 2\nx"))
+    }
+
+    @Test
+    fun acpStreamDecoderFallback_handlesSplitUtf8PipelinedResponseAndIdempotentClose() {
+        val decoder = AcpStreamDecoder(0L)
+        val payload = (
+            """{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"text":"pikir 🚀"}}}}""" + "\n" +
+                """{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"text":" lagi"}}}}""" + "\n" +
+                """{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc-9","title":"read_file","status":"completed","rawInput":{"Path":"a.kt"},"content":[{"content":{"text":"isi file"}}]}}}""" + "\n" +
+                """{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"halo "}}}}""" + "\n" +
+                """{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"dunia"}}}}""" + "\n" +
+                """{"jsonrpc":"2.0","id":7,"result":{"ok":true}}""" + "\n" +
+                """{"jsonrpc":"2.0","id":8,"result":{"queued":true}}""" + "\n"
+            ).toByteArray(StandardCharsets.UTF_8)
+
+        val emojiBytes = "🚀".toByteArray(StandardCharsets.UTF_8)
+        var splitAt = -1
+        for (i in 0..(payload.size - emojiBytes.size)) {
+            if (payload[i] == emojiBytes[0] &&
+                payload[i + 1] == emojiBytes[1] &&
+                payload[i + 2] == emojiBytes[2] &&
+                payload[i + 3] == emojiBytes[3]
+            ) {
+                splitAt = i + 2
+                break
+            }
+        }
+        assertTrue(splitAt > 0)
+
+        val firstChunk = payload.copyOfRange(0, splitAt)
+        val secondChunk = payload.copyOfRange(splitAt, payload.size)
+
+        assertTrue(decoder.feed(firstChunk, firstChunk.size, 7).isEmpty())
+        assertFalse(decoder.hasPendingLines())
+
+        val events = decoder.feed(secondChunk, secondChunk.size, 7)
+        assertEquals(4, events.size)
+        assertEquals(NativeAcpEvent.Thought("pikir 🚀 lagi"), events[0])
+        assertEquals(
+            NativeAcpEvent.ToolUpdate("tc-9", "read_file", "DONE", """{"Path":"a.kt"}""", "isi file"),
+            events[1]
+        )
+        assertEquals(NativeAcpEvent.Message("halo dunia"), events[2])
+        assertTrue(events[3] is NativeAcpEvent.Response && (events[3] as NativeAcpEvent.Response).id == 7)
+        assertTrue(decoder.hasPendingLines())
+
+        val nextEvents = decoder.feed(ByteArray(0), 0, 8)
+        assertEquals(1, nextEvents.size)
+        assertEquals(8, (nextEvents[0] as NativeAcpEvent.Response).id)
+        assertFalse(decoder.hasPendingLines())
+
+        decoder.close()
+        decoder.close()
+        assertFalse(decoder.hasPendingLines())
+        assertTrue(decoder.feed("{}".toByteArray(), 2, 1).isEmpty())
+    }
+
+    @Test
+    fun fileResolverSearchRoot_prefersExactSuffixOverBasenameAndPrunesIgnoredDirs() {
+        val root = tempFolder.newFolder("ws")
+        File(root, ".git/objects").mkdirs()
+        File(root, "node_modules/pkg").mkdirs()
+        File(root, "target/debug").mkdirs()
+        File(root, "other").mkdirs()
+        File(root, "app/src/feature").mkdirs()
+
+        File(root, ".git/objects/Needle.kt").writeText("ignored")
+        File(root, "node_modules/pkg/Needle.kt").writeText("ignored")
+        File(root, "target/debug/Needle.kt").writeText("ignored")
+        val shallowerOther = File(root, "other/Main.kt").apply { writeText("other") }
+        val targetSuffix = File(root, "app/src/feature/Main.kt").apply { writeText("target") }
+
+        assertNull(FileResolver.searchRoot(root, "Needle.kt", "Needle.kt"))
+        assertEquals(
+            targetSuffix.canonicalPath,
+            FileResolver.searchRoot(root, "feature/Main.kt", "Main.kt")?.canonicalPath
+        )
+        assertEquals(
+            shallowerOther.canonicalPath,
+            FileResolver.searchRoot(root, "main.kt", "main.kt")?.canonicalPath
+        )
+    }
+
+    @Test
+    fun rustTurboBridge_statsTrackFallbackWhenNativeLibUnavailable() {
+        if (!RustTurboBridge.isLoaded) {
+            RustTurboBridge.resetStatsForTesting()
+            assertEquals(NativeFileResolveResult.Unavailable, RustTurboBridge.resolveFileInRoot("/tmp", "a.txt"))
+            RustTurboBridge.processTerminalChunk("hi\n", flushFinal = false)
+            val snap = RustTurboBridge.statsSnapshot()
+            assertEquals(0L, snap.nativeCalls)
+            assertEquals(2L, snap.fallbackCalls)
+        }
     }
 }

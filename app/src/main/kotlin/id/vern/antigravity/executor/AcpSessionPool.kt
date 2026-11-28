@@ -6,6 +6,8 @@ import id.vern.antigravity.gateway.ShizukuConfig
 import id.vern.antigravity.gateway.SystemGatewayServer
 import id.vern.antigravity.install.BootstrapInstaller
 import id.vern.antigravity.install.LseCompatHelper
+import id.vern.antigravity.nativebridge.AcpStreamDecoder
+import id.vern.antigravity.nativebridge.NativeAcpEvent
 import id.vern.antigravity.nativebridge.RustTurboBridge
 import id.vern.antigravity.oauth.OAuthManager
 import id.vern.antigravity.service.PermissionConfigService
@@ -15,6 +17,7 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.concurrent.Executors
@@ -65,12 +68,14 @@ object AcpSessionPool {
         val process: Process,
         val pid: Int,
         val writer: BufferedWriter,
-        val reader: BufferedReader,
+        val rawStdout: InputStream,
+        val streamDecoder: AcpStreamDecoder,
         val stderrThread: Thread,
         val workingDirPath: String,
         val addDirPath: String?,
         val configFingerprint: Long,
-        val spawnedNetworkGen: Long
+        val spawnedNetworkGen: Long,
+        val readBuf: ByteArray = ByteArray(65_536)
     ) {
         val writeLock = Any()
         val nextRpcId = AtomicInteger(1)
@@ -98,7 +103,8 @@ object AcpSessionPool {
             } catch (_: Exception) {
                 try { process.destroyForcibly() } catch (_: Exception) {}
             }
-            try { reader.close() } catch (_: Exception) {}
+            try { rawStdout.close() } catch (_: Exception) {}
+            try { streamDecoder.close() } catch (_: Exception) {}
             try { stderrThread.join(250) } catch (_: Exception) {}
         }
     }
@@ -583,7 +589,8 @@ object AcpSessionPool {
         }
 
         val writer = BufferedWriter(OutputStreamWriter(process.outputStream, Charsets.UTF_8))
-        val reader = BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8), 32_768)
+        val rawStdout = process.inputStream
+        val streamDecoder = RustTurboBridge.createAcpStreamDecoder()
         val sinkRef = AtomicReference<((String, Boolean) -> Unit)?>(onInitErrorLine)
 
         val stderrThread = Thread({
@@ -608,7 +615,8 @@ object AcpSessionPool {
             process = process,
             pid = extractProcessPid(process),
             writer = writer,
-            reader = reader,
+            rawStdout = rawStdout,
+            streamDecoder = streamDecoder,
             stderrThread = stderrThread,
             workingDirPath = targetCwd.absolutePath,
             addDirPath = addDir?.absolutePath,
@@ -661,42 +669,31 @@ object AcpSessionPool {
         }
     }
 
-    private fun readSimpleResponse(session: ManagedAcpProcess, expectedId: Int): JSONObject? {
-        var line: String?
-        while (session.reader.readLine().also { line = it } != null) {
-            val trimmed = line?.trim().orEmpty()
-            if (!trimmed.startsWith("{")) continue
-            val fast = RustTurboBridge.parseAcpLine(trimmed)
-            if (fast != null) {
-                if (!fast.startsWith("R\n")) continue
-                val idVal = fast.substring(2).toIntOrNull() ?: continue
-                if (idVal != expectedId) continue
-                return try { JSONObject(trimmed) } catch (_: Exception) { null }
+    private fun pollAcpEvents(session: ManagedAcpProcess, expectedId: Int): List<NativeAcpEvent>? {
+        while (true) {
+            if (session.streamDecoder.hasPendingLines()) {
+                return session.streamDecoder.feed(session.readBuf, 0, expectedId)
             }
-            val msg = try { JSONObject(trimmed) } catch (_: Exception) { continue }
-            if (msg.has("id") && msg.optInt("id", -1) == expectedId) {
-                return msg
-            }
+            val n = session.rawStdout.read(session.readBuf)
+            if (n < 0) return null
+            if (n == 0) continue
+            return session.streamDecoder.feed(session.readBuf, n, expectedId)
         }
-        return null
     }
 
-    private fun extractToolOutput(upd: JSONObject): String? {
-        val rawOut = upd.optString("output").ifBlank { upd.optString("rawOutput") }
-        if (rawOut.isNotBlank()) return rawOut
-        val contentArr = upd.optJSONArray("content") ?: return null
-        val sb = StringBuilder()
-        for (i in 0 until contentArr.length()) {
-            val item = contentArr.optJSONObject(i) ?: continue
-            val text = item.optString("text").ifBlank {
-                item.optJSONObject("content")?.optString("text") ?: ""
-            }
-            if (text.isNotBlank()) {
-                if (sb.isNotEmpty()) sb.append("\n")
-                sb.append(text)
+    private fun readSimpleResponse(session: ManagedAcpProcess, expectedId: Int): JSONObject? {
+        while (true) {
+            val events = pollAcpEvents(session, expectedId) ?: return null
+            for (ev in events) {
+                if (ev is NativeAcpEvent.Response && ev.id == expectedId) {
+                    return try {
+                        JSONObject(ev.rawJson)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
             }
         }
-        return sb.toString().ifBlank { null }
     }
 
     fun executeTurn(
@@ -875,18 +872,17 @@ object AcpSessionPool {
                     emitLine(evt.toString(), false)
                 }
 
-                fun handleToolUpdate(upd: JSONObject) {
+                fun handleToolUpdateParsed(
+                    toolCallId: String?,
+                    toolName: String,
+                    state: String,
+                    argsJson: String?,
+                    outputText: String?
+                ) {
                     flushThoughtDone()
-                    val toolCallId = upd.optString("toolCallId").ifBlank { upd.optString("id").ifBlank { null } }
-                    val toolName = upd.optString("name").ifBlank { upd.optString("title", "tool") }
-                    val status = upd.optString("status").lowercase()
-                    val state = if (status == "completed" || status == "failed" || status == "cancelled" || status == "done") {
-                        "DONE"
-                    } else {
-                        "ACTIVE"
-                    }
-                    val argsObj = upd.optJSONObject("args") ?: upd.optJSONObject("rawInput") ?: upd.optJSONObject("parameters")
-                    val outputText = extractToolOutput(upd)
+                    val argsObj = if (!argsJson.isNullOrBlank()) {
+                        try { JSONObject(argsJson) } catch (_: Exception) { null }
+                    } else null
                     if (onStreamEvent != null) {
                         emittedAnyOutput = true
                         onStreamEvent(
@@ -920,71 +916,28 @@ object AcpSessionPool {
                 }
 
                 fun readUntilResponse(expectedId: Int): JSONObject? {
-                    val batch = ArrayList<String>(16)
                     while (true) {
-                        val firstLine = session.reader.readLine() ?: return null
-                        batch.clear()
-                        var totalChars = 0
-                        val firstTrimmed = firstLine.trim()
-                        if (firstTrimmed.startsWith("{")) {
-                            batch.add(firstTrimmed)
-                            totalChars += firstTrimmed.length
-                        }
-                        // Drain immediately-available buffered stdout lines with zero added delay
-                        // so bursts cross the JNI boundary once instead of per line.
-                        while (batch.size < 64 && totalChars < 131_072 && session.reader.ready()) {
-                            val nextLine = session.reader.readLine() ?: break
-                            val nextTrimmed = nextLine.trim()
-                            if (nextTrimmed.startsWith("{")) {
-                                batch.add(nextTrimmed)
-                                totalChars += nextTrimmed.length
-                            }
-                        }
-                        if (batch.isEmpty()) continue
-
-                        val nativeRecords = RustTurboBridge.parseAcpBatch(batch)
-                        if (nativeRecords != null) {
-                            for (rec in nativeRecords) {
-                                when (rec.tag) {
-                                    'T' -> handleThoughtChunk(rec.body)
-                                    'M' -> handleMessageChunk(rec.body)
-                                    'C' -> {
-                                        val raw = batch.getOrNull(rec.lineIndex) ?: continue
-                                        val msg = try { JSONObject(raw) } catch (_: Exception) { continue }
-                                        val upd = msg.optJSONObject("params")?.optJSONObject("update") ?: continue
-                                        handleToolUpdate(upd)
-                                    }
-                                    'R' -> {
-                                        val idVal = rec.body.toIntOrNull()
-                                        if (idVal == expectedId) {
-                                            val raw = batch.getOrNull(rec.lineIndex) ?: return null
-                                            return try { JSONObject(raw) } catch (_: Exception) { null }
+                        val events = pollAcpEvents(session, expectedId) ?: return null
+                        for (ev in events) {
+                            when (ev) {
+                                is NativeAcpEvent.Thought -> handleThoughtChunk(ev.text)
+                                is NativeAcpEvent.Message -> handleMessageChunk(ev.text)
+                                is NativeAcpEvent.ToolUpdate -> handleToolUpdateParsed(
+                                    toolCallId = ev.toolCallId,
+                                    toolName = ev.toolName,
+                                    state = ev.state,
+                                    argsJson = ev.argsJson,
+                                    outputText = ev.output
+                                )
+                                is NativeAcpEvent.Response -> {
+                                    if (ev.id == expectedId) {
+                                        return try {
+                                            JSONObject(ev.rawJson)
+                                        } catch (_: Exception) {
+                                            null
                                         }
                                     }
                                 }
-                            }
-                            continue
-                        }
-
-                        // Kotlin fallback when native lib is unavailable
-                        for (trimmed in batch) {
-                            val msg = try { JSONObject(trimmed) } catch (_: Exception) { continue }
-                            val method = msg.optString("method")
-                            if (method == "session/update") {
-                                val upd = msg.optJSONObject("params")?.optJSONObject("update") ?: continue
-                                when (upd.optString("sessionUpdate")) {
-                                    "agent_thought_chunk" -> {
-                                        val chunk = upd.optJSONObject("content")?.optString("text", "") ?: ""
-                                        handleThoughtChunk(chunk)
-                                    }
-                                    "tool_call", "tool_call_update" -> handleToolUpdate(upd)
-                                    "agent_message_chunk" -> {
-                                        val chunk = upd.optJSONObject("content")?.optString("text", "") ?: ""
-                                        handleMessageChunk(chunk)
-                                    }
-                                }
-                            } else if (msg.has("id") && msg.optInt("id", -1) == expectedId) {
-                                return msg
                             }
                         }
                     }

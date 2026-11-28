@@ -7,6 +7,7 @@ import id.vern.antigravity.gateway.ShizukuConfig
 import id.vern.antigravity.gateway.SystemGatewayServer
 import id.vern.antigravity.install.BootstrapInstaller
 import id.vern.antigravity.install.LseCompatHelper
+import id.vern.antigravity.nativebridge.RustTurboBridge
 import id.vern.antigravity.oauth.OAuthManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -193,41 +194,29 @@ object EngineExecutor {
         onOutput: (String, Boolean, Boolean) -> Unit
     ) {
         try {
-            val reader = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8), 32_768)
-            val buffer = StringBuilder()
-            var ch: Int
-            while (reader.read().also { ch = it } != -1) {
-                val c = ch.toChar()
-                if (c == '\r') {
-                    if (reader.ready()) {
-                        reader.mark(1)
-                        val next = reader.read()
-                        if (next == '\n'.code) {
-                            val line = buffer.toString()
-                            buffer.clear()
-                            onOutput(line, isError, false)
-                            continue
-                        } else if (next != -1) {
-                            reader.reset()
-                        }
+            InputStreamReader(inputStream, Charsets.UTF_8).use { reader ->
+                val buf = CharArray(16_384)
+                var carry = ""
+                while (true) {
+                    val n = reader.read(buf)
+                    if (n == -1) break
+                    if (n == 0) continue
+                    val chunk = String(buf, 0, n)
+                    val combined = if (carry.isEmpty()) chunk else carry + chunk
+                    val res = RustTurboBridge.processTerminalChunk(combined, flushFinal = false)
+                    carry = res.carryOver
+                    for (ev in res.events) {
+                        onOutput(ev.text, isError, ev.isUpdate)
                     }
-                    val line = buffer.toString()
-                    buffer.clear()
-                    if (line.isNotEmpty()) {
-                        onOutput(line, isError, true)
+                }
+                if (carry.isNotEmpty()) {
+                    val finalRes = RustTurboBridge.processTerminalChunk(carry, flushFinal = true)
+                    for (ev in finalRes.events) {
+                        onOutput(ev.text, isError, ev.isUpdate)
                     }
-                } else if (c == '\n') {
-                    val line = buffer.toString()
-                    buffer.clear()
-                    onOutput(line, isError, false)
-                } else {
-                    buffer.append(c)
                 }
             }
-            if (buffer.isNotEmpty()) {
-                onOutput(buffer.toString(), isError, false)
-            }
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
     }
 
     suspend fun executeAgy(
