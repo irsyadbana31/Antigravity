@@ -32,20 +32,39 @@ object FileResolver {
                 while (normTarget.startsWith("./")) {
                     normTarget = normTarget.removePrefix("./")
                 }
+                if (normTarget.isEmpty()) return null
                 val suffixNorm = "/$normTarget"
                 val allowExcludedSegments = normTarget.split('/').filter { it.isNotEmpty() }.toSet()
+                val allowDotDirs = allowExcludedSegments.any { it.startsWith(".") && it != "." && it != ".." }
+                val maxDepth = 8
+                val maxVisited = 25_000
+                var visited = 0
                 var basenameMatch: File? = null
-                val walked = dir.walkTopDown()
-                    .onEnter { it.name !in EXCLUDED_DIRS || it.name in allowExcludedSegments }
-                    .maxDepth(8)
-                for (f in walked) {
-                    if (!f.isFile) continue
-                    val normPath = f.absolutePath.replace('\\', '/')
-                    if (normPath.endsWith(suffixNorm)) {
-                        return f
-                    }
-                    if (basenameMatch == null && f.name.equals(targetName, ignoreCase = true)) {
-                        basenameMatch = f
+                val queue = ArrayDeque<Pair<File, Int>>()
+                queue.addLast(dir to 0)
+                while (queue.isNotEmpty()) {
+                    val (currentDir, depth) = queue.removeFirst()
+                    if (depth >= maxDepth || visited >= maxVisited) continue
+                    val children = currentDir.listFiles() ?: continue
+                    for (entry in children) {
+                        if (visited >= maxVisited) break
+                        visited++
+                        if (entry.isDirectory) {
+                            val name = entry.name
+                            if (!allowDotDirs && name.startsWith(".")) continue
+                            if (name in EXCLUDED_DIRS && name !in allowExcludedSegments) continue
+                            if (depth + 1 < maxDepth) {
+                                queue.addLast(entry to (depth + 1))
+                            }
+                        } else if (entry.isFile) {
+                            val normPath = entry.absolutePath.replace('\\', '/')
+                            if (normPath.endsWith(suffixNorm)) {
+                                return entry
+                            }
+                            if (basenameMatch == null && entry.name.equals(targetName, ignoreCase = true)) {
+                                basenameMatch = entry
+                            }
+                        }
                     }
                 }
                 basenameMatch
