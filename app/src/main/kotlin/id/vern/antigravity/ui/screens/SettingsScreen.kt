@@ -5270,6 +5270,45 @@ private fun PerformanceModeSettingsSection(
                 }
             }
 
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val sbm = context.getSystemService(android.app.StatusBarManager::class.java)
+                            sbm?.requestAddTileService(
+                                android.content.ComponentName(
+                                    context,
+                                    id.vern.antigravity.service.PerformanceModeTileService::class.java
+                                ),
+                                context.getString(R.string.qs_tile_performance_label),
+                                android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_qs_performance),
+                                context.mainExecutor
+                            ) { resultCode ->
+                                val msgRes = when (resultCode) {
+                                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> R.string.perf_qs_tile_added
+                                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> R.string.perf_qs_tile_already_added
+                                    else -> null
+                                }
+                                if (msgRes != null) {
+                                    Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.perf_btn_add_qs_tile),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             if (tuning.tranHiberSupported && !tuning.tranHiberWhitelisted) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Folder
@@ -321,7 +322,7 @@ fun WorkspaceScreen(
 
                             WorkspaceRailItem(
                                 selected = !isSettingsSheetOpen && isRightPanelOpen && rightPanelTab == 4,
-                                icon = Icons.Default.Difference,
+                                icon = Icons.Default.AccountTree,
                                 label = stringResource(R.string.nav_item_git),
                                 compact = isCompactHeight,
                                 showLabel = showRailLabels,
@@ -431,32 +432,18 @@ fun WorkspaceScreen(
                             modifier = Modifier.fillMaxSize(),
                             color = MaterialTheme.colorScheme.surface
                         ) {
-                            if (rightPanelTab == 4) {
-                                MiniGitPanel(
-                                    viewModel = viewModel,
-                                    onOpenInEditor = { file ->
-                                        viewModel.openFileInEditor(file)
-                                        rightPanelTab = 3
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
-                                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
-                                )
-                            } else {
-                                AgentDetailsPanelContent(
-                                    viewModel = viewModel,
-                                    selectedTab = rightPanelTab,
-                                    onSelectTab = { rightPanelTab = it },
-                                    initialFileToOpen = pendingRightPanelFile,
-                                    onInitialFileConsumed = { pendingRightPanelFile = null },
-                                    isDockedPanel = true,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
-                                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
-                                )
-                            }
+                            AgentDetailsPanelContent(
+                                viewModel = viewModel,
+                                selectedTab = rightPanelTab,
+                                onSelectTab = { rightPanelTab = it },
+                                initialFileToOpen = pendingRightPanelFile,
+                                onInitialFileConsumed = { pendingRightPanelFile = null },
+                                isDockedPanel = true,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
+                            )
                         }
                     }
                 }

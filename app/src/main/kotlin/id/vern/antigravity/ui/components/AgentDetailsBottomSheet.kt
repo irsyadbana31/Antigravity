@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
@@ -324,6 +325,7 @@ fun AgentDetailsPanelContent(
         0 -> stringResource(R.string.agent_tab_overview)
         1 -> stringResource(R.string.agent_tab_review)
         2 -> stringResource(R.string.agent_tab_terminals)
+        4 -> stringResource(R.string.nav_item_git)
         else -> activeEditorTab?.title ?: stringResource(R.string.agent_tab_files)
     }
 
@@ -392,6 +394,14 @@ fun AgentDetailsPanelContent(
                             contentDescription = stringResource(R.string.agent_tab_files),
                             buttonSize = pillBtnSize,
                             onClick = { onSelectTab(3) }
+                        )
+                        Spacer(modifier = Modifier.width(pillGap))
+                        TabPillButton(
+                            selected = selectedTab == 4,
+                            icon = Icons.Default.AccountTree,
+                            contentDescription = stringResource(R.string.nav_item_git),
+                            buttonSize = pillBtnSize,
+                            onClick = { onSelectTab(4) }
                         )
                     }
                 }
@@ -1542,6 +1552,16 @@ fun AgentDetailsPanelContent(
                             )
                         }
                     }
+                }
+                4 -> {
+                    MiniGitPanel(
+                        viewModel = viewModel,
+                        onOpenInEditor = { file ->
+                            viewModel.openFileInEditor(file)
+                            onSelectTab(3)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }

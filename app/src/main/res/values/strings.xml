@@ -764,6 +764,9 @@
     <string name="qs_tile_performance_sub_active">Active</string>
     <string name="qs_tile_performance_sub_active_cpu">Active · CPU %1$s</string>
     <string name="qs_tile_performance_sub_cooling">Cooling</string>
+    <string name="perf_btn_add_qs_tile">Add Quick Settings Tile (Turbo Perf)</string>
+    <string name="perf_qs_tile_added">Turbo Perf tile added to Quick Settings</string>
+    <string name="perf_qs_tile_already_added">Turbo Perf tile is already in Quick Settings</string>
 
     <!-- Chat Search & Markdown Export -->
     <string name="menu_search_in_chat">Search in chat</string>
