@@ -2002,7 +2002,7 @@ fun ChatScreen(
 
                 PerformanceGuardNoticeBanner(
                     snapshot = performanceStatus,
-                    onReapplyShizuku = { viewModel.reapplyPerformanceShizuku(context) },
+                    onReapplyShizuku = { viewModel.reapplyPerformanceShizukuTuning(context) },
                     onOpenSettings = onNavigateToSettings
                 )
 

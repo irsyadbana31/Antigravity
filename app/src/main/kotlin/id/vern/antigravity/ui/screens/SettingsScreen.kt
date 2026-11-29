@@ -399,7 +399,7 @@ fun MainSettingsPage(
 
         PerformanceGuardNoticeBanner(
             snapshot = perfStatus,
-            onReapplyShizuku = { viewModel.reapplyPerformanceShizuku(context) },
+            onReapplyShizuku = { viewModel.reapplyPerformanceShizukuTuning(context) },
             onOpenSettings = { onNavigateTo(SettingsPage.DEVELOPER) }
         )
 

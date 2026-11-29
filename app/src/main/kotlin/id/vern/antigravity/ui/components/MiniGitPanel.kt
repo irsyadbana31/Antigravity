@@ -83,7 +83,7 @@ fun MiniGitPanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val workspacePath by viewModel.currentWorkspacePath.collectAsStateWithLifecycle()
+    val workspacePath by viewModel.workspacePath.collectAsStateWithLifecycle()
     val changedFiles by viewModel.gitChangedFiles.collectAsStateWithLifecycle()
 
     var branchName by remember { mutableStateOf("") }
