@@ -170,8 +170,8 @@
     <string name="about_modules_header">Modul Arsitektur Utama</string>
     <string name="about_libraries_header">Library &amp; Runtime Environment</string>
     <string name="about_btn_open_repo">Buka di GitHub</string>
-    <string name="about_repo_name">KuatoDev/Antigravity</string>
-    <string name="about_repo_desc">Aplikasi Android native untuk Google Antigravity</string>
+    <string name="about_repo_name">irsyadbana31/Antigravity</string>
+    <string name="about_repo_desc">Antigravity Turbo — Aplikasi Android native + Rust Engine untuk Google Antigravity</string>
     <string name="about_contrib_vern_title">Vern (KuatoDev)</string>
     <string name="about_contrib_vern_desc">Arsitektur aplikasi Android, implementasi Kotlin, UI Jetpack Compose, dan integrasi Google OAuth.</string>
     <string name="about_contrib_werdik_title">Werdik (werdio325-png)</string>
@@ -757,5 +757,46 @@
     <string name="perf_btn_reapply_shizuku">Terapkan Tuning Shizuku</string>
     <string name="perf_checklist_title">Checklist Perangkat (XOS / OEM)</string>
     <string name="perf_checklist_body">• Kunci Antigravity Turbo di Recents.\n• Atur Baterai Aplikasi / Battery Lab ke Tidak Dibatasi (jangan dibekukan OEM).\n• Aktifkan GT / Performance mode untuk sesi panjang dan gunakan pendingin bila baterai di atas 42°C.</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="qs_tile_performance_label">Turbo Perf</string>
+    <string name="qs_tile_performance_sub_off">Off</string>
+    <string name="qs_tile_performance_sub_active">Aktif</string>
+    <string name="qs_tile_performance_sub_active_cpu">Aktif · CPU %1$s</string>
+    <string name="qs_tile_performance_sub_cooling">Cooling</string>
+
+    <!-- Chat Search & Markdown Export -->
+    <string name="menu_search_in_chat">Cari di chat</string>
+    <string name="menu_export_markdown">Export Markdown (.md)</string>
+    <string name="chat_search_placeholder">Cari teks di percakapan…</string>
+    <string name="chat_search_prev">Hasil sebelumnya</string>
+    <string name="chat_search_next">Hasil berikutnya</string>
+    <string name="chat_export_empty">Belum ada pesan untuk di-export</string>
+    <string name="chat_export_success">Disimpan ke Download/%1$s</string>
+    <string name="chat_export_failed">Gagal export: %1$s</string>
+
+    <!-- Mini Git Panel -->
+    <string name="nav_item_git">Git</string>
+    <string name="common_close">Tutup</string>
+    <string name="common_refresh">Segarkan</string>
+    <string name="git_panel_no_workspace">Belum ada workspace</string>
+    <string name="git_panel_branch_summary">Branch: %1$s · %2$d berubah</string>
+    <string name="git_panel_not_a_repo">Bukan repositori Git</string>
+    <string name="git_panel_not_a_repo_hint">Buka folder yang memiliki direktori .git untuk melihat status dan diff.</string>
+    <string name="git_panel_clean_tree">Working tree bersih — tidak ada perubahan.</string>
+    <string name="git_panel_no_diff">Tidak ada diff terhadap HEAD.</string>
+    <string name="git_panel_hide_diff">Tutup diff</string>
+    <string name="git_panel_open_diff">Lihat diff</string>
+    <string name="git_panel_discarded">%1$s dikembalikan ke HEAD</string>
+
+    <!-- Performance Guard Auto-Notice -->
+    <string name="perf_notice_shizuku_title">Proteksi Performa: Shizuku terputus</string>
+    <string name="perf_notice_shizuku_body">Performance Mode ON, namun Shizuku tidak aktif (mis. habis reboot). Aktifkan Shizuku lalu terapkan ulang sebelum layar mati lama.</string>
+    <string name="perf_notice_tranhiber_title">Proteksi Performa: TranHiber reset</string>
+    <string name="perf_notice_tranhiber_body">XOS TranHiber kembali ke \"%1$s\" (belum whitelist). Atur Baterai Aplikasi ke Tidak Dibatasi agar agen background tidak dibekukan.</string>
+    <string name="perf_notice_both_title">Proteksi Performa: Shizuku &amp; TranHiber reset</string>
+    <string name="perf_notice_both_body">Shizuku terputus dan TranHiber bernilai \"%1$s\". Terapkan ulang tuning Shizuku dan atur Baterai ke Tidak Dibatasi.</string>
+    <string name="perf_notice_btn_recheck">Terapkan Ulang</string>
+    <string name="perf_notice_btn_battery">Penggunaan Baterai</string>
 </resources>
 

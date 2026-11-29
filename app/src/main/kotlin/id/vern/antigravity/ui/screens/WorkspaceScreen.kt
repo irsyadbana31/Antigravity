@@ -93,6 +93,7 @@ import id.vern.antigravity.ui.components.AgentDetailsPanelContent
 import id.vern.antigravity.ui.components.CodeEditor
 import id.vern.antigravity.ui.components.DiffViewer
 import id.vern.antigravity.ui.components.FileTree
+import id.vern.antigravity.ui.components.MiniGitPanel
 import id.vern.antigravity.ui.components.ModelSelectorDialog
 import id.vern.antigravity.ui.components.TerminalView
 import id.vern.antigravity.util.ExternalFileOpener
@@ -103,6 +104,7 @@ enum class ActiveToolView {
     CHAT,
     FILES,
     EDITOR,
+    GIT,
     TERMINAL,
     SETTINGS
 }
@@ -316,6 +318,23 @@ fun WorkspaceScreen(
                                     }
                                 }
                             )
+
+                            WorkspaceRailItem(
+                                selected = !isSettingsSheetOpen && isRightPanelOpen && rightPanelTab == 4,
+                                icon = Icons.Default.Difference,
+                                label = stringResource(R.string.nav_item_git),
+                                compact = isCompactHeight,
+                                showLabel = showRailLabels,
+                                railWidth = railBaseWidth,
+                                onClick = {
+                                    if (isRightPanelOpen && rightPanelTab == 4) {
+                                        isRightPanelOpen = false
+                                    } else {
+                                        rightPanelTab = 4
+                                        isRightPanelOpen = true
+                                    }
+                                }
+                            )
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f))
@@ -412,18 +431,32 @@ fun WorkspaceScreen(
                             modifier = Modifier.fillMaxSize(),
                             color = MaterialTheme.colorScheme.surface
                         ) {
-                            AgentDetailsPanelContent(
-                                viewModel = viewModel,
-                                selectedTab = rightPanelTab,
-                                onSelectTab = { rightPanelTab = it },
-                                initialFileToOpen = pendingRightPanelFile,
-                                onInitialFileConsumed = { pendingRightPanelFile = null },
-                                isDockedPanel = true,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
-                                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
-                            )
+                            if (rightPanelTab == 4) {
+                                MiniGitPanel(
+                                    viewModel = viewModel,
+                                    onOpenInEditor = { file ->
+                                        viewModel.openFileInEditor(file)
+                                        rightPanelTab = 3
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
+                                )
+                            } else {
+                                AgentDetailsPanelContent(
+                                    viewModel = viewModel,
+                                    selectedTab = rightPanelTab,
+                                    onSelectTab = { rightPanelTab = it },
+                                    initialFileToOpen = pendingRightPanelFile,
+                                    onInitialFileConsumed = { pendingRightPanelFile = null },
+                                    isDockedPanel = true,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
+                                )
+                            }
                         }
                     }
                 }
@@ -493,6 +526,14 @@ fun WorkspaceScreen(
                                             Icon(
                                                 imageVector = Icons.Default.Code,
                                                 contentDescription = stringResource(R.string.nav_item_editor),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        IconButton(onClick = { activeView = ActiveToolView.GIT }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Difference,
+                                                contentDescription = stringResource(R.string.nav_item_git),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -571,6 +612,14 @@ fun WorkspaceScreen(
                                                     tint = MaterialTheme.colorScheme.primary
                                                 )
                                             }
+                                        }
+
+                                        IconButton(onClick = { activeView = ActiveToolView.GIT }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Difference,
+                                                contentDescription = stringResource(R.string.nav_item_git),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
 
                                         IconButton(onClick = { activeView = ActiveToolView.TERMINAL }) {
@@ -660,6 +709,87 @@ fun WorkspaceScreen(
                         }
                     }
 
+                    ActiveToolView.GIT -> {
+                        Scaffold(
+                            topBar = {
+                                TopAppBar(
+                                    navigationIcon = {
+                                        IconButton(onClick = { activeView = ActiveToolView.CHAT }) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = stringResource(R.string.nav_back_to_chat),
+                                                tint = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    },
+                                    title = {
+                                        Text(
+                                            text = stringResource(R.string.nav_item_git),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    actions = {
+                                        IconButton(onClick = { activeView = ActiveToolView.FILES }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Folder,
+                                                contentDescription = stringResource(R.string.nav_item_files),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        IconButton(onClick = { activeView = ActiveToolView.EDITOR }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Code,
+                                                contentDescription = stringResource(R.string.nav_item_editor),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.padding(end = 4.dp)
+                                        ) {
+                                            IconButton(onClick = { activeView = ActiveToolView.CHAT }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Difference,
+                                                    contentDescription = stringResource(R.string.nav_item_git),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+
+                                        IconButton(onClick = { activeView = ActiveToolView.TERMINAL }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Terminal,
+                                                contentDescription = stringResource(R.string.nav_item_terminal),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    )
+                                )
+                            },
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            modifier = Modifier.fillMaxSize()
+                        ) { innerPadding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                            ) {
+                                MiniGitPanel(
+                                    viewModel = viewModel,
+                                    onOpenInEditor = { openFile(it) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+
                     ActiveToolView.TERMINAL -> {
                         Scaffold(
                             topBar = {
@@ -693,6 +823,14 @@ fun WorkspaceScreen(
                                             Icon(
                                                 imageVector = Icons.Default.Code,
                                                 contentDescription = stringResource(R.string.nav_item_editor),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        IconButton(onClick = { activeView = ActiveToolView.GIT }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Difference,
+                                                contentDescription = stringResource(R.string.nav_item_git),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }

@@ -422,6 +422,18 @@ class AntigravityViewModel : ViewModel() {
     suspend fun fetchGitDiff(context: Context, workspacePath: String?, relativePath: String): String =
         gitStatusDelegate.fetchGitDiff(context, workspacePath, relativePath)
 
+    suspend fun fetchGitBranch(context: Context, workspacePath: String?): String =
+        gitStatusDelegate.fetchGitBranch(context, workspacePath)
+
+    suspend fun fetchGitHeadFileContent(context: Context, workspacePath: String?, relativePath: String): String =
+        gitStatusDelegate.fetchGitHeadFileContent(context, workspacePath, relativePath)
+
+    suspend fun fetchFullGitDiff(context: Context, workspacePath: String?): String =
+        gitStatusDelegate.fetchFullGitDiff(context, workspacePath)
+
+    suspend fun runGitPull(context: Context, workspacePath: String?): Pair<Boolean, String> =
+        gitStatusDelegate.runGitPull(context, workspacePath)
+
     fun clearGitDiffCache() = gitStatusDelegate.clearDiffCache()
 
     private val convIdToCliSessionId = java.util.concurrent.ConcurrentHashMap<String, String>()

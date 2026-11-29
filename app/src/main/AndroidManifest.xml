@@ -110,6 +110,20 @@
                 android:value="Persistent local AI agent runtime, gateway server, and background task daemon" />
         </service>
 
+        <service
+            android:name="id.vern.antigravity.service.PerformanceModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_performance"
+            android:label="@string/qs_tile_performance_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <receiver
             android:name="id.vern.antigravity.service.PerformanceBootReceiver"
             android:enabled="true"

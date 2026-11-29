@@ -170,8 +170,8 @@
     <string name="about_modules_header">Core Architecture Modules</string>
     <string name="about_libraries_header">Libraries &amp; Runtime</string>
     <string name="about_btn_open_repo">Open on GitHub</string>
-    <string name="about_repo_name">KuatoDev/Antigravity</string>
-    <string name="about_repo_desc">Native Android client for Google Antigravity</string>
+    <string name="about_repo_name">irsyadbana31/Antigravity</string>
+    <string name="about_repo_desc">Antigravity Turbo — Native Android client with Rust Engine for Google Antigravity</string>
     <string name="about_contrib_vern_title">Vern (KuatoDev)</string>
     <string name="about_contrib_vern_desc">Android application architecture, native Kotlin implementation, Jetpack Compose UI, and Google OAuth flow.</string>
     <string name="about_contrib_werdik_title">Werdik (werdio325-png)</string>
@@ -757,5 +757,46 @@
     <string name="perf_btn_reapply_shizuku">Apply Shizuku Tuning</string>
     <string name="perf_checklist_title">Device Checklist (XOS / OEM)</string>
     <string name="perf_checklist_body">• Lock Antigravity Turbo in Recents.\n• Set App Battery / Battery Lab to Unrestricted (no OEM freeze).\n• Enable GT / Performance mode for long sessions and use active cooling if battery exceeds 42°C.</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="qs_tile_performance_label">Turbo Perf</string>
+    <string name="qs_tile_performance_sub_off">Off</string>
+    <string name="qs_tile_performance_sub_active">Active</string>
+    <string name="qs_tile_performance_sub_active_cpu">Active · CPU %1$s</string>
+    <string name="qs_tile_performance_sub_cooling">Cooling</string>
+
+    <!-- Chat Search & Markdown Export -->
+    <string name="menu_search_in_chat">Search in chat</string>
+    <string name="menu_export_markdown">Export Markdown (.md)</string>
+    <string name="chat_search_placeholder">Search messages…</string>
+    <string name="chat_search_prev">Previous match</string>
+    <string name="chat_search_next">Next match</string>
+    <string name="chat_export_empty">No messages to export</string>
+    <string name="chat_export_success">Exported to Download/%1$s</string>
+    <string name="chat_export_failed">Export failed: %1$s</string>
+
+    <!-- Mini Git Panel -->
+    <string name="nav_item_git">Git</string>
+    <string name="common_close">Close</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="git_panel_no_workspace">No workspace</string>
+    <string name="git_panel_branch_summary">Branch: %1$s · %2$d changed</string>
+    <string name="git_panel_not_a_repo">Not a Git repository</string>
+    <string name="git_panel_not_a_repo_hint">Open a folder with a .git directory to inspect status and diffs.</string>
+    <string name="git_panel_clean_tree">Working tree clean — no uncommitted changes.</string>
+    <string name="git_panel_no_diff">No unstaged diff against HEAD.</string>
+    <string name="git_panel_hide_diff">Hide diff</string>
+    <string name="git_panel_open_diff">View diff</string>
+    <string name="git_panel_discarded">Reverted %1$s to HEAD</string>
+
+    <!-- Performance Guard Auto-Notice -->
+    <string name="perf_notice_shizuku_title">Performance Guard: Shizuku disconnected</string>
+    <string name="perf_notice_shizuku_body">Performance Mode is ON, but Shizuku is offline (e.g. after reboot). Re-enable Shizuku and re-apply tuning before leaving the screen off.</string>
+    <string name="perf_notice_tranhiber_title">Performance Guard: TranHiber reset</string>
+    <string name="perf_notice_tranhiber_body">XOS TranHiber reverted to \"%1$s\" (not whitelisted). Set App Battery Usage to Unrestricted so background agents are not frozen.</string>
+    <string name="perf_notice_both_title">Performance Guard: Shizuku &amp; TranHiber reset</string>
+    <string name="perf_notice_both_body">Shizuku is disconnected and TranHiber is \"%1$s\". Re-apply Shizuku tuning and set Battery Usage to Unrestricted.</string>
+    <string name="perf_notice_btn_recheck">Re-apply</string>
+    <string name="perf_notice_btn_battery">Battery Usage</string>
 </resources>
 

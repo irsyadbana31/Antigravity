@@ -144,6 +144,7 @@ import id.vern.antigravity.gateway.ShizukuStatusSnapshot
 import id.vern.antigravity.oauth.StoredAccount
 import id.vern.antigravity.service.PerformanceStatusSnapshot
 import id.vern.antigravity.ui.components.LogViewer
+import id.vern.antigravity.ui.components.PerformanceGuardNoticeBanner
 import id.vern.antigravity.ui.theme.AntigravityGreen
 import id.vern.antigravity.ui.theme.AntigravityRed
 import id.vern.antigravity.ui.theme.AntigravityAmber
@@ -379,6 +380,7 @@ fun MainSettingsPage(
     val userEmail by viewModel.userEmail.collectAsStateWithLifecycle()
     val userName by viewModel.userName.collectAsStateWithLifecycle()
     val userPicture by viewModel.userPicture.collectAsStateWithLifecycle()
+    val perfStatus by viewModel.performanceStatus.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
 
     Column(
@@ -393,6 +395,12 @@ fun MainSettingsPage(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(start = 4.dp, bottom = 12.dp)
+        )
+
+        PerformanceGuardNoticeBanner(
+            snapshot = perfStatus,
+            onReapplyShizuku = { viewModel.reapplyPerformanceShizuku(context) },
+            onOpenSettings = { onNavigateTo(SettingsPage.DEVELOPER) }
         )
 
         Column(
@@ -6535,7 +6543,7 @@ fun AboutSettingsPage(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/KuatoDev/Antigravity"))
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/irsyadbana31/Antigravity"))
                                 context.startActivity(intent)
                             },
                             shape = RoundedCornerShape(8.dp),

@@ -39,7 +39,8 @@ data class OpenTab(
 data class ChangedFileItem(
     val name: String,
     val relativePath: String,
-    val isKotlin: Boolean = false
+    val isKotlin: Boolean = false,
+    val statusCode: String = "M"
 )
 
 data class ArtifactFileItem(

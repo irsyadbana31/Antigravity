@@ -78,18 +78,27 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import android.widget.Toast
 import id.vern.antigravity.data.RunningSubagent
 import id.vern.antigravity.ui.components.AgentDetailsBottomSheet
 import id.vern.antigravity.ui.components.DialogBlurEffect
 import id.vern.antigravity.ui.components.InstallationProgressDialog
+import id.vern.antigravity.ui.components.PerformanceGuardNoticeBanner
 import id.vern.antigravity.ui.components.SubagentChatBottomSheet
+import id.vern.antigravity.util.ChatMarkdownExporter
 import id.vern.antigravity.viewmodel.ConversationSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.AlertDialog
@@ -201,8 +210,12 @@ fun ChatScreen(
     val themePreset by viewModel.themePreset.collectAsStateWithLifecycle()
     val pendingInputText by viewModel.pendingInputText.collectAsStateWithLifecycle()
     val securityPreset by viewModel.securityPreset.collectAsStateWithLifecycle()
+    val performanceStatus by viewModel.performanceStatus.collectAsStateWithLifecycle()
 
     var showMenuDropdown by remember { mutableStateOf(false) }
+    var showChatSearchBar by remember { mutableStateOf(false) }
+    var chatSearchQuery by remember { mutableStateOf("") }
+    var activeSearchMatchPos by remember { mutableIntStateOf(0) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDetailsBottomSheet by remember { mutableStateOf(false) }
     var detailsBottomSheetTab by remember { mutableIntStateOf(0) }
@@ -1400,6 +1413,78 @@ fun ChatScreen(
         }
         val isPanelHighlighted = if (onToggleRightPanel != null) isRightPanelOpen else showDetailsBottomSheet
 
+        val searchMatchIndices = remember(messages, chatSearchQuery) {
+            val q = chatSearchQuery.trim()
+            if (q.isEmpty()) {
+                emptyList()
+            } else {
+                messages.mapIndexedNotNull { idx, msg ->
+                    val hit = msg.content.contains(q, ignoreCase = true) ||
+                        (msg.thinking?.contains(q, ignoreCase = true) == true) ||
+                        msg.steps.any { step ->
+                            step.title.contains(q, ignoreCase = true) ||
+                                (step.detail?.contains(q, ignoreCase = true) == true)
+                        }
+                    if (hit) idx else null
+                }
+            }
+        }
+
+        LaunchedEffect(activeConversationId) {
+            showChatSearchBar = false
+            chatSearchQuery = ""
+            activeSearchMatchPos = 0
+        }
+
+        LaunchedEffect(chatSearchQuery, searchMatchIndices) {
+            if (searchMatchIndices.isNotEmpty()) {
+                val targetPos = activeSearchMatchPos.coerceIn(0, searchMatchIndices.lastIndex)
+                activeSearchMatchPos = targetPos
+                runCatching {
+                    listState.animateScrollToItem(searchMatchIndices[targetPos])
+                }
+            } else {
+                activeSearchMatchPos = 0
+            }
+        }
+
+        val exportCurrentChatToMarkdown: () -> Unit = {
+            if (messages.isEmpty()) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.chat_export_empty),
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                val exportTitle = resolvedConversationTitle
+                val exportWorkspace = currentWorkspace
+                val exportMessages = messages.toList()
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        ChatMarkdownExporter.exportToDownloads(
+                            context = context,
+                            title = exportTitle,
+                            workspacePath = exportWorkspace,
+                            messages = exportMessages
+                        )
+                    }
+                    result.onSuccess { file ->
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_export_success, file.name),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_export_failed, err.message ?: "error"),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+
         val conversationActionsMenu: @Composable () -> Unit = {
             DropdownMenu(
                 expanded = showMenuDropdown,
@@ -1407,6 +1492,35 @@ fun ChatScreen(
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.menu_search_in_chat)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showMenuDropdown = false
+                        showChatSearchBar = true
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.menu_export_markdown)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = {
+                        showMenuDropdown = false
+                        exportCurrentChatToMarkdown()
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.menu_rename_conversation)) },
                     leadingIcon = {
@@ -1579,6 +1693,23 @@ fun ChatScreen(
                                 }
                             }
 
+                            if (messages.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        showChatSearchBar = !showChatSearchBar
+                                        if (!showChatSearchBar) chatSearchQuery = ""
+                                    },
+                                    modifier = Modifier.size(topActionSize)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = stringResource(R.string.menu_search_in_chat),
+                                        tint = if (showChatSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+
                             Box {
                                 IconButton(
                                     onClick = { showMenuDropdown = true },
@@ -1692,6 +1823,19 @@ fun ChatScreen(
                                     }
                                 }
 
+                                if (messages.isNotEmpty()) {
+                                    IconButton(onClick = {
+                                        showChatSearchBar = !showChatSearchBar
+                                        if (!showChatSearchBar) chatSearchQuery = ""
+                                    }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = stringResource(R.string.menu_search_in_chat),
+                                            tint = if (showChatSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
                                 Box {
                                     IconButton(onClick = { showMenuDropdown = true }) {
                                         Icon(
@@ -1741,6 +1885,127 @@ fun ChatScreen(
                         }
                     )
             ) {
+                AnimatedVisibility(
+                    visible = showChatSearchBar,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (chatSearchQuery.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.chat_search_placeholder),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = chatSearchQuery,
+                                        onValueChange = {
+                                            chatSearchQuery = it
+                                            activeSearchMatchPos = 0
+                                        },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (chatSearchQuery.isNotBlank()) {
+                                    Text(
+                                        text = if (searchMatchIndices.isEmpty()) {
+                                            "0/0"
+                                        } else {
+                                            "${activeSearchMatchPos + 1}/${searchMatchIndices.size}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            if (searchMatchIndices.isNotEmpty()) {
+                                                val prev = if (activeSearchMatchPos <= 0) searchMatchIndices.lastIndex else activeSearchMatchPos - 1
+                                                activeSearchMatchPos = prev
+                                                scope.launch {
+                                                    runCatching { listState.animateScrollToItem(searchMatchIndices[prev]) }
+                                                }
+                                            }
+                                        },
+                                        enabled = searchMatchIndices.size > 1,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowUp,
+                                            contentDescription = stringResource(R.string.chat_search_prev),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (searchMatchIndices.isNotEmpty()) {
+                                                val next = if (activeSearchMatchPos >= searchMatchIndices.lastIndex) 0 else activeSearchMatchPos + 1
+                                                activeSearchMatchPos = next
+                                                scope.launch {
+                                                    runCatching { listState.animateScrollToItem(searchMatchIndices[next]) }
+                                                }
+                                            }
+                                        },
+                                        enabled = searchMatchIndices.size > 1,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = stringResource(R.string.chat_search_next),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        showChatSearchBar = false
+                                        chatSearchQuery = ""
+                                        activeSearchMatchPos = 0
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.common_close),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                        }
+                    }
+                }
+
+                PerformanceGuardNoticeBanner(
+                    snapshot = performanceStatus,
+                    onReapplyShizuku = { viewModel.reapplyPerformanceShizuku(context) },
+                    onOpenSettings = onNavigateToSettings
+                )
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1941,6 +2206,12 @@ fun ChatScreen(
                                     .padding(vertical = 4.dp)
                             ) {
                                 val executingUserMsgIndex = if (isExecuting) messages.indexOfLast { it.role == MessageRole.USER } else -1
+                                val focusedMatchMsgId = if (showChatSearchBar && chatSearchQuery.isNotBlank()) {
+                                    searchMatchIndices.getOrNull(activeSearchMatchPos)?.let { messages.getOrNull(it)?.id }
+                                } else null
+                                val allMatchedMsgIds = if (showChatSearchBar && chatSearchQuery.isNotBlank()) {
+                                    searchMatchIndices.mapNotNull { messages.getOrNull(it)?.id }.toSet()
+                                } else emptySet()
 
                                 if (executingUserMsgIndex != -1 && isExecuting) {
                                     items(
@@ -1948,14 +2219,33 @@ fun ChatScreen(
                                         key = { it.id },
                                         contentType = { it.role }
                                     ) { message ->
-                                        ChatBubble(
-                                            message = message,
-                                            verboseThinking = verboseThinking,
-                                            onOpenFile = stableOnOpenFile,
-                                            onOpenTerminal = stableOnOpenTerminal,
-                                            onUndoPrompt = stableOnUndoPrompt,
-                                            isExecuting = isExecuting
-                                        )
+                                        val isFocusedMatch = message.id == focusedMatchMsgId
+                                        val isAnyMatch = message.id in allMatchedMsgIds
+                                        Box(
+                                            modifier = if (isFocusedMatch) {
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                                    .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                            } else if (isAnyMatch) {
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.04f))
+                                            } else Modifier.fillMaxWidth()
+                                        ) {
+                                            ChatBubble(
+                                                message = message,
+                                                verboseThinking = verboseThinking,
+                                                onOpenFile = stableOnOpenFile,
+                                                onOpenTerminal = stableOnOpenTerminal,
+                                                onUndoPrompt = stableOnUndoPrompt,
+                                                isExecuting = isExecuting
+                                            )
+                                        }
                                     }
 
                                     stickyHeader(key = messages[executingUserMsgIndex].id, contentType = "sticky_user") {
@@ -1982,14 +2272,33 @@ fun ChatScreen(
                                         key = { it.id },
                                         contentType = { it.role }
                                     ) { message ->
-                                        ChatBubble(
-                                            message = message,
-                                            verboseThinking = verboseThinking,
-                                            onOpenFile = stableOnOpenFile,
-                                            onOpenTerminal = stableOnOpenTerminal,
-                                            onUndoPrompt = stableOnUndoPrompt,
-                                            isExecuting = isExecuting
-                                        )
+                                        val isFocusedMatch = message.id == focusedMatchMsgId
+                                        val isAnyMatch = message.id in allMatchedMsgIds
+                                        Box(
+                                            modifier = if (isFocusedMatch) {
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                                    .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                            } else if (isAnyMatch) {
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.04f))
+                                            } else Modifier.fillMaxWidth()
+                                        ) {
+                                            ChatBubble(
+                                                message = message,
+                                                verboseThinking = verboseThinking,
+                                                onOpenFile = stableOnOpenFile,
+                                                onOpenTerminal = stableOnOpenTerminal,
+                                                onUndoPrompt = stableOnUndoPrompt,
+                                                isExecuting = isExecuting
+                                            )
+                                        }
                                     }
                                 } else {
                                     items(
@@ -1997,14 +2306,33 @@ fun ChatScreen(
                                         key = { it.id },
                                         contentType = { it.role }
                                     ) { message ->
-                                        ChatBubble(
-                                            message = message,
-                                            verboseThinking = verboseThinking,
-                                            onOpenFile = stableOnOpenFile,
-                                            onOpenTerminal = stableOnOpenTerminal,
-                                            onUndoPrompt = stableOnUndoPrompt,
-                                            isExecuting = isExecuting
-                                        )
+                                        val isFocusedMatch = message.id == focusedMatchMsgId
+                                        val isAnyMatch = message.id in allMatchedMsgIds
+                                        Box(
+                                            modifier = if (isFocusedMatch) {
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                                    .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                            } else if (isAnyMatch) {
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.04f))
+                                            } else Modifier.fillMaxWidth()
+                                        ) {
+                                            ChatBubble(
+                                                message = message,
+                                                verboseThinking = verboseThinking,
+                                                onOpenFile = stableOnOpenFile,
+                                                onOpenTerminal = stableOnOpenTerminal,
+                                                onUndoPrompt = stableOnUndoPrompt,
+                                                isExecuting = isExecuting
+                                            )
+                                        }
                                     }
                                 }
                                 item(key = "chat_bottom_anchor") {

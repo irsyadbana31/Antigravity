@@ -183,7 +183,9 @@ object PerformanceModeController {
             restoreTranssionHiberIfNeeded(appCtx)
             CoreServerService.setPerformanceMode(appCtx, active = false)
             AppLogger.d(TAG, "Performance Mode disabled; restored normal idle reap, CPU affinity & OEM hiber policy")
-            return refreshStatus(appCtx, includeShizukuReadback = false)
+            val snap = refreshStatus(appCtx, includeShizukuReadback = false)
+            PerformanceModeTileService.requestTileUpdate(appCtx)
+            return snap
         }
 
         val thermal = evaluateAndUpdateThermal(appCtx)
@@ -202,7 +204,9 @@ object PerformanceModeController {
             TAG,
             "Performance Mode enabled (effective=$effective, bigCores=${getCpuTopology().formatClusterSummary()}, shizuku=${lastShizukuReadback.shizukuAvailable})"
         )
-        return refreshStatus(appCtx, includeShizukuReadback = false)
+        val snap = refreshStatus(appCtx, includeShizukuReadback = false)
+        PerformanceModeTileService.requestTileUpdate(appCtx)
+        return snap
     }
 
     /**
@@ -272,6 +276,7 @@ object PerformanceModeController {
                 )
             }
             refreshStatus(appCtx, includeShizukuReadback = false)
+            PerformanceModeTileService.requestTileUpdate(appCtx)
             return true
         }
         return false
