@@ -337,9 +337,42 @@ class RustTurboBridgeTest {
             RustTurboBridge.resetStatsForTesting()
             assertEquals(NativeFileResolveResult.Unavailable, RustTurboBridge.resolveFileInRoot("/tmp", "a.txt"))
             RustTurboBridge.processTerminalChunk("hi\n", flushFinal = false)
+            assertNull(RustTurboBridge.highlightCodeNative("fun main() {}", "kt"))
             val snap = RustTurboBridge.statsSnapshot()
             assertEquals(0L, snap.nativeCalls)
-            assertEquals(2L, snap.fallbackCalls)
+            assertEquals(3L, snap.fallbackCalls)
         }
+    }
+
+    @Test
+    fun transcriptTurnParser_parsesTurnAndMessagesConsistently() {
+        val f = tempFolder.newFile("sample_transcript.jsonl")
+        f.writeText(
+            listOf(
+                """{"type":"USER_INPUT","created_at":"2026-11-29T06:00:00Z","content":"hi"}""",
+                """{"type":"PLANNER_RESPONSE","created_at":"2026-11-29T06:00:01Z","thinking":"checking file","tool_calls":[{"name":"default_api:read_file","args":{"Path":"/tmp/a.kt","StartLine":10,"EndLine":20}}]}""",
+                """{"type":"GENERIC","created_at":"2026-11-29T06:00:06Z","content":"file body"}""",
+                """{"type":"PLANNER_RESPONSE","created_at":"2026-11-29T06:00:07Z","content":"Done!"}"""
+            ).joinToString("\n")
+        )
+
+        val turn = id.vern.antigravity.viewmodel.TranscriptTurnParser.parseTranscriptTurnFromFile(f)
+        assertEquals("checking file", turn.thinking)
+        assertEquals("Done!", turn.assistantResponse)
+        assertEquals(2, turn.steps?.size)
+        assertEquals(5, turn.steps?.get(0)?.durationSeconds)
+        assertEquals("a.kt", turn.steps?.get(1)?.title)
+        assertEquals("#L10-20", turn.steps?.get(1)?.lines)
+
+        val msgs = id.vern.antigravity.viewmodel.TranscriptTurnParser.parseTranscriptToMessagesFromFile(
+            f,
+            thoughtTitle = "Thought process",
+            subagentDefaultTitle = "Subagent"
+        )
+        assertEquals(2, msgs.size)
+        assertEquals("hi", msgs[0].content)
+        assertEquals("Done!", msgs[1].content)
+        assertEquals("Thought process", msgs[1].steps[0].title)
+        assertEquals("file body", msgs[1].steps[1].detail)
     }
 }

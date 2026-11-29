@@ -1239,9 +1239,9 @@ fun MarkdownTableCard(
     }
 }
 
-private fun highlightCodeSyntax(code: String, isDark: Boolean): AnnotatedString {
-    if (code.length > 16_000) return AnnotatedString(code)
-    val cacheKey = "${if (isDark) 1 else 0}:$code"
+private fun highlightCodeSyntax(code: String, isDark: Boolean, language: String = ""): AnnotatedString {
+    if (code.length > 64_000) return AnnotatedString(code)
+    val cacheKey = "${if (isDark) 1 else 0}:$language:$code"
     codeHighlightCache.get(cacheKey)?.let { return it }
 
     val keywordColor = if (isDark) Color(0xFFC792EA) else Color(0xFF7B1FA2)
@@ -1250,6 +1250,40 @@ private fun highlightCodeSyntax(code: String, isDark: Boolean): AnnotatedString 
     val numberColor = if (isDark) Color(0xFFF78C6C) else Color(0xFFD84315)
     val annotationColor = if (isDark) Color(0xFFFFCB6B) else Color(0xFFE65100)
 
+    val nativeSpans = RustTurboBridge.highlightCodeNative(code, language)
+    if (nativeSpans != null) {
+        val keywordStyle = SpanStyle(color = keywordColor, fontWeight = FontWeight.Medium)
+        val stringStyle = SpanStyle(color = stringColor)
+        val commentStyle = SpanStyle(color = commentColor, fontStyle = FontStyle.Italic)
+        val numberStyle = SpanStyle(color = numberColor)
+        val annotationStyle = SpanStyle(color = annotationColor)
+        val result = buildAnnotatedString {
+            append(code)
+            var idx = 0
+            val maxLen = code.length
+            while (idx + 2 < nativeSpans.size) {
+                val start = nativeSpans[idx].coerceIn(0, maxLen)
+                val end = nativeSpans[idx + 1].coerceIn(start, maxLen)
+                val kind = nativeSpans[idx + 2]
+                if (end > start) {
+                    val style = when (kind) {
+                        RustTurboBridge.SYNTAX_KIND_COMMENT -> commentStyle
+                        RustTurboBridge.SYNTAX_KIND_STRING -> stringStyle
+                        RustTurboBridge.SYNTAX_KIND_ANNOTATION -> annotationStyle
+                        RustTurboBridge.SYNTAX_KIND_NUMBER -> numberStyle
+                        RustTurboBridge.SYNTAX_KIND_KEYWORD -> keywordStyle
+                        else -> null
+                    }
+                    if (style != null) addStyle(style, start, end)
+                }
+                idx += 3
+            }
+        }
+        codeHighlightCache.put(cacheKey, result)
+        return result
+    }
+
+    if (code.length > 16_000) return AnnotatedString(code)
     val result = buildAnnotatedString {
         append(code)
         val n = code.length
@@ -1332,8 +1366,8 @@ fun CodeBlockCard(
         if (!isCollapsible || isExpanded) code else lines.take(24).joinToString("\n")
     }
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val highlightedCode = remember(displayCode, isDark) {
-        highlightCodeSyntax(displayCode, isDark)
+    val highlightedCode = remember(displayCode, isDark, language) {
+        highlightCodeSyntax(displayCode, isDark, language)
     }
 
     Surface(

@@ -204,6 +204,104 @@ object RustTurboBridge {
     @JvmStatic
     private external fun nativeAcpStreamDestroy(handle: Long)
 
+    @JvmStatic
+    private external fun nativeHighlightCode(code: String, ext: String): IntArray?
+
+    @JvmStatic
+    private external fun nativeParseTranscriptTurn(filePath: String, maxTailBytes: Int): String?
+
+    @JvmStatic
+    private external fun nativeParseTranscriptMessages(
+        filePath: String,
+        thoughtTitle: String,
+        subagentDefaultTitle: String
+    ): String?
+
+    const val SYNTAX_KIND_COMMENT = 0
+    const val SYNTAX_KIND_STRING = 1
+    const val SYNTAX_KIND_ANNOTATION = 2
+    const val SYNTAX_KIND_NUMBER = 3
+    const val SYNTAX_KIND_KEYWORD = 4
+
+    /**
+     * Tokenizes source code into packed UTF-16 triples `[start, end, kind]`.
+     * Returns null when native lib is unavailable so callers fall back to Kotlin cleanly.
+     */
+    fun highlightCodeNative(code: String, ext: String = ""): IntArray? {
+        if (!isLoaded) {
+            recordFallbackCall()
+            return null
+        }
+        return try {
+            val res = nativeHighlightCode(code, ext)
+            if (res != null) {
+                recordNativeCall()
+                res
+            } else {
+                recordFallbackCall()
+                null
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "nativeHighlightCode failed: ${t.message}")
+            recordFallbackCall()
+            null
+        }
+    }
+
+    /**
+     * Parses the latest turn of a `transcript.jsonl` directly in Rust.
+     * Returns JSON string `{thinking, assistantResponse, steps}` or null on fallback.
+     */
+    fun parseTranscriptTurnNative(filePath: String, maxTailBytes: Int = 512 * 1024): String? {
+        if (!isLoaded || filePath.isBlank()) {
+            recordFallbackCall()
+            return null
+        }
+        return try {
+            val res = nativeParseTranscriptTurn(filePath, maxTailBytes)
+            if (res != null) {
+                recordNativeCall()
+                res
+            } else {
+                recordFallbackCall()
+                null
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "nativeParseTranscriptTurn failed: ${t.message}")
+            recordFallbackCall()
+            null
+        }
+    }
+
+    /**
+     * Parses an entire `transcript.jsonl` into a JSON array of messages directly in Rust.
+     * Returns JSON array string or null on fallback.
+     */
+    fun parseTranscriptMessagesNative(
+        filePath: String,
+        thoughtTitle: String,
+        subagentDefaultTitle: String
+    ): String? {
+        if (!isLoaded || filePath.isBlank()) {
+            recordFallbackCall()
+            return null
+        }
+        return try {
+            val res = nativeParseTranscriptMessages(filePath, thoughtTitle, subagentDefaultTitle)
+            if (res != null) {
+                recordNativeCall()
+                res
+            } else {
+                recordFallbackCall()
+                null
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "nativeParseTranscriptMessages failed: ${t.message}")
+            recordFallbackCall()
+            null
+        }
+    }
+
     fun statusSummary(): String {
         if (!isLoaded) return "Kotlin fallback (native lib not loaded)"
         return try {

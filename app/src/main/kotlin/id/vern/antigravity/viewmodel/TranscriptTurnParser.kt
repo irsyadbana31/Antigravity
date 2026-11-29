@@ -180,10 +180,64 @@ object TranscriptTurnParser {
         }
     }
 
+    private fun parseStepKind(name: String): AgentStepKind = when (name) {
+        "THOUGHT" -> AgentStepKind.THOUGHT
+        "ANALYZED" -> AgentStepKind.ANALYZED
+        "EDITED" -> AgentStepKind.EDITED
+        "SEARCH" -> AgentStepKind.SEARCH
+        "WORKING" -> AgentStepKind.WORKING
+        else -> AgentStepKind.COMMAND
+    }
+
+    private fun decodeNativeSteps(arr: org.json.JSONArray?): List<AgentExecutionStep> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = ArrayList<AgentExecutionStep>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optJSONObject(i) ?: continue
+            val dur = if (s.has("durationSeconds") && !s.isNull("durationSeconds")) {
+                s.optInt("durationSeconds", -1).takeIf { it > 0 }
+            } else null
+            out.add(
+                AgentExecutionStep(
+                    id = s.optString("id", "step_$i"),
+                    kind = parseStepKind(s.optString("kind")),
+                    title = s.optString("title"),
+                    filePath = s.optString("filePath").ifBlank { null },
+                    lines = s.optString("lines").ifBlank { null },
+                    diff = s.optString("diff").ifBlank { null },
+                    detail = s.optString("detail").ifBlank { null },
+                    durationSeconds = dur,
+                    isCompleted = true
+                )
+            )
+        }
+        return out
+    }
+
     fun parseTranscriptTurn(context: Context, cliConvId: String?): ParsedTranscriptTurn {
         val transcriptFile = findActiveTranscriptFile(context, cliConvId) ?: return ParsedTranscriptTurn()
+        return parseTranscriptTurnFromFile(transcriptFile)
+    }
+
+    internal fun parseTranscriptTurnFromFile(transcriptFile: File, maxTailBytes: Int = 512 * 1024): ParsedTranscriptTurn {
+        val nativeJson = RustTurboBridge.parseTranscriptTurnNative(transcriptFile.absolutePath, maxTailBytes)
+        if (!nativeJson.isNullOrBlank() && nativeJson != "{}") {
+            try {
+                val obj = JSONObject(nativeJson)
+                val thinking = if (obj.isNull("thinking")) null else obj.optString("thinking").ifBlank { null }
+                val response = if (obj.isNull("assistantResponse")) null else obj.optString("assistantResponse").ifBlank { null }
+                val steps = decodeNativeSteps(obj.optJSONArray("steps"))
+                return ParsedTranscriptTurn(
+                    thinking = thinking,
+                    steps = if (steps.isNotEmpty()) steps else null,
+                    assistantResponse = response
+                )
+            } catch (_: Throwable) {
+                // Fall through to Kotlin parser
+            }
+        }
         return try {
-            val turnLines = readTranscriptTurnLines(transcriptFile)
+            val turnLines = readTranscriptTurnLines(transcriptFile, maxTailBytes.toLong())
             if (turnLines.isEmpty()) return ParsedTranscriptTurn()
 
             val steps = mutableListOf<AgentExecutionStep>()
@@ -356,6 +410,48 @@ object TranscriptTurnParser {
 
     fun parseTranscriptToMessages(context: Context, cliConvId: String?): List<ChatMessage> {
         val transcriptFile = findActiveTranscriptFile(context, cliConvId) ?: return emptyList()
+        val thoughtTitle = context.getString(R.string.chat_thought_process)
+        val subagentDefaultTitle = context.getString(R.string.subagent_default_title)
+        return parseTranscriptToMessagesFromFile(transcriptFile, thoughtTitle, subagentDefaultTitle)
+    }
+
+    internal fun parseTranscriptToMessagesFromFile(
+        transcriptFile: File,
+        thoughtTitle: String = "Thought process",
+        subagentDefaultTitle: String = "Subagent"
+    ): List<ChatMessage> {
+        val nativeJson = RustTurboBridge.parseTranscriptMessagesNative(
+            transcriptFile.absolutePath,
+            thoughtTitle,
+            subagentDefaultTitle
+        )
+        if (!nativeJson.isNullOrBlank() && nativeJson != "[]") {
+            try {
+                val arr = org.json.JSONArray(nativeJson)
+                val out = ArrayList<ChatMessage>(arr.length())
+                val nowMs = System.currentTimeMillis()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val role = if (m.optString("role") == "USER") MessageRole.USER else MessageRole.ASSISTANT
+                    val ts = m.optLong("timestamp", 0L).let { if (it > 0L) it else nowMs }
+                    val thinking = if (m.isNull("thinking")) null else m.optString("thinking").ifBlank { null }
+                    val steps = if (role == MessageRole.ASSISTANT) decodeNativeSteps(m.optJSONArray("steps")) else emptyList()
+                    out.add(
+                        ChatMessage(
+                            id = UUID.randomUUID().toString(),
+                            role = role,
+                            content = m.optString("content"),
+                            timestamp = ts,
+                            thinking = thinking,
+                            steps = steps
+                        )
+                    )
+                }
+                if (out.isNotEmpty()) return out
+            } catch (_: Throwable) {
+                // Fall through to Kotlin parser
+            }
+        }
         return try {
             val lines = transcriptFile.readLines().filter { it.isNotBlank() }
             if (lines.isEmpty()) return emptyList()
@@ -443,7 +539,7 @@ object TranscriptTurnParser {
                             AgentExecutionStep(
                                 id = "step_${i}_thought",
                                 kind = AgentStepKind.THOUGHT,
-                                title = context.getString(R.string.chat_thought_process),
+                                title = thoughtTitle,
                                 detail = thinking,
                                 durationSeconds = durationSec,
                                 isCompleted = true
@@ -529,7 +625,7 @@ object TranscriptTurnParser {
                                 "invoke_subagent" -> {
                                     val subList = args?.optJSONArray("Subagents")
                                     val firstSub = subList?.optJSONObject(0)
-                                    val role = firstSub?.optString("Role") ?: args?.optString("Role") ?: context.getString(R.string.subagent_default_title)
+                                    val role = firstSub?.optString("Role") ?: args?.optString("Role") ?: subagentDefaultTitle
                                     currentAssistantSteps.add(
                                         AgentExecutionStep(
                                             id = "step_${i}_tool_${t}",

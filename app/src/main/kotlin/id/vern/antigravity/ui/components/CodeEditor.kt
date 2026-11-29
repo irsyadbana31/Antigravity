@@ -683,44 +683,63 @@ fun CodeEditor(
 
 class SyntaxHighlighterTransformation(private val ext: String) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
+        val str = text.text
+        if (str.isEmpty() || str.length > 64_000) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+        val keywordStyle = SpanStyle(color = Color(0xFFFF7B72), fontWeight = FontWeight.Bold)
+        val stringStyle = SpanStyle(color = Color(0xFFA5D6FF))
+        val commentStyle = SpanStyle(color = Color(0xFF8B949E))
+        val numberStyle = SpanStyle(color = Color(0xFF79C0FF))
+        val annotationStyle = SpanStyle(color = Color(0xFFD2A8FF))
+
+        val nativeSpans = id.vern.antigravity.nativebridge.RustTurboBridge.highlightCodeNative(str, ext)
         val highlighted = buildAnnotatedString {
-            val str = text.text
             append(str)
-
-            val keywords = when (ext.lowercase()) {
-                "kt", "kts" -> listOf("fun", "val", "var", "class", "object", "interface", "package", "import", "return", "if", "else", "when", "for", "while", "override", "private", "public", "suspend", "data")
-                "py" -> listOf("def", "class", "import", "from", "return", "if", "elif", "else", "for", "while", "try", "except", "with", "as", "lambda", "yield", "async", "await")
-                "js", "ts" -> listOf("function", "const", "let", "var", "class", "import", "export", "return", "if", "else", "switch", "case", "for", "while", "async", "await", "default")
-                else -> listOf("fun", "def", "function", "class", "import", "return", "if", "else")
-            }
-
-            keywords.forEach { kw ->
-                val regex = "\\b$kw\\b".toRegex()
-                regex.findAll(str).forEach { match ->
-                    addStyle(
-                        style = SpanStyle(color = Color(0xFFFF7B72), fontWeight = FontWeight.Bold),
-                        start = match.range.first,
-                        end = match.range.last + 1
-                    )
+            if (nativeSpans != null) {
+                var idx = 0
+                val maxLen = str.length
+                while (idx + 2 < nativeSpans.size) {
+                    val start = nativeSpans[idx].coerceIn(0, maxLen)
+                    val end = nativeSpans[idx + 1].coerceIn(start, maxLen)
+                    val kind = nativeSpans[idx + 2]
+                    if (end > start) {
+                        val style = when (kind) {
+                            id.vern.antigravity.nativebridge.RustTurboBridge.SYNTAX_KIND_COMMENT -> commentStyle
+                            id.vern.antigravity.nativebridge.RustTurboBridge.SYNTAX_KIND_STRING -> stringStyle
+                            id.vern.antigravity.nativebridge.RustTurboBridge.SYNTAX_KIND_ANNOTATION -> annotationStyle
+                            id.vern.antigravity.nativebridge.RustTurboBridge.SYNTAX_KIND_NUMBER -> numberStyle
+                            id.vern.antigravity.nativebridge.RustTurboBridge.SYNTAX_KIND_KEYWORD -> keywordStyle
+                            else -> null
+                        }
+                        if (style != null) addStyle(style, start, end)
+                    }
+                    idx += 3
                 }
-            }
+            } else {
+                val keywords = when (ext.lowercase()) {
+                    "kt", "kts" -> listOf("fun", "val", "var", "class", "object", "interface", "package", "import", "return", "if", "else", "when", "for", "while", "override", "private", "public", "suspend", "data")
+                    "py" -> listOf("def", "class", "import", "from", "return", "if", "elif", "else", "for", "while", "try", "except", "with", "as", "lambda", "yield", "async", "await")
+                    "js", "ts" -> listOf("function", "const", "let", "var", "class", "import", "export", "return", "if", "else", "switch", "case", "for", "while", "async", "await", "default")
+                    else -> listOf("fun", "def", "function", "class", "import", "return", "if", "else")
+                }
 
-            val stringRegex = "\"([^\"]*)\"|'([^']*)'".toRegex()
-            stringRegex.findAll(str).forEach { match ->
-                addStyle(
-                    style = SpanStyle(color = Color(0xFFA5D6FF)),
-                    start = match.range.first,
-                    end = match.range.last + 1
-                )
-            }
+                keywords.forEach { kw ->
+                    val regex = "\\b$kw\\b".toRegex()
+                    regex.findAll(str).forEach { match ->
+                        addStyle(keywordStyle, match.range.first, match.range.last + 1)
+                    }
+                }
 
-            val commentRegex = "(//[^\n]*|#[^\n]*)".toRegex()
-            commentRegex.findAll(str).forEach { match ->
-                addStyle(
-                    style = SpanStyle(color = Color(0xFF8B949E)),
-                    start = match.range.first,
-                    end = match.range.last + 1
-                )
+                val stringRegex = "\"([^\"]*)\"|'([^']*)'".toRegex()
+                stringRegex.findAll(str).forEach { match ->
+                    addStyle(stringStyle, match.range.first, match.range.last + 1)
+                }
+
+                val commentRegex = "(//[^\n]*|#[^\n]*)".toRegex()
+                commentRegex.findAll(str).forEach { match ->
+                    addStyle(commentStyle, match.range.first, match.range.last + 1)
+                }
             }
         }
         return TransformedText(highlighted, OffsetMapping.Identity)

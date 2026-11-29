@@ -1,5 +1,5 @@
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jbyte, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jbyte, jint, jintArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use memchr::memmem;
 use serde_json::Value;
@@ -8,7 +8,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write as IoWrite};
 
 mod acp_stream;
+mod syntax_highlight;
 mod terminal_pipeline;
+mod transcript_parser;
 mod workspace_search;
 
 fn append_record(out: &mut String, tag: char, meta: &str, body: &str) {
@@ -1169,6 +1171,82 @@ pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nat
         unsafe {
             drop(Box::from_raw(handle as usize as *mut acp_stream::AcpStreamState));
         }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeHighlightCode(
+    mut env: JNIEnv,
+    _class: JClass,
+    code: JString,
+    ext: JString,
+) -> jintArray {
+    let code_str: String = match env.get_string(&code) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let ext_str: String = match env.get_string(&ext) {
+        Ok(s) => s.into(),
+        Err(_) => String::new(),
+    };
+    let spans = syntax_highlight::highlight_code(&code_str, &ext_str);
+    let arr = match env.new_int_array(spans.len() as i32) {
+        Ok(a) => a,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    if !spans.is_empty() && env.set_int_array_region(&arr, 0, &spans).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeParseTranscriptTurn(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_path: JString,
+    max_tail_bytes: jint,
+) -> jstring {
+    let path: String = match env.get_string(&file_path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let max_bytes = if max_tail_bytes > 0 {
+        max_tail_bytes as usize
+    } else {
+        512 * 1024
+    };
+    let json = transcript_parser::parse_transcript_turn_file(&path, max_bytes);
+    match env.new_string(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeParseTranscriptMessages(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_path: JString,
+    thought_title: JString,
+    subagent_default_title: JString,
+) -> jstring {
+    let path: String = match env.get_string(&file_path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let thought: String = match env.get_string(&thought_title) {
+        Ok(s) => s.into(),
+        Err(_) => "Thought process".to_string(),
+    };
+    let subagent: String = match env.get_string(&subagent_default_title) {
+        Ok(s) => s.into(),
+        Err(_) => "Subagent".to_string(),
+    };
+    let json = transcript_parser::parse_transcript_messages_file(&path, &thought, &subagent);
+    match env.new_string(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
     }
 }
 
