@@ -98,4 +98,53 @@ class PerformanceModeControllerTest {
         // Stays cooling if thermal HAL is still MODERATE (2) even if battery temp dropped
         assertTrue(PerformanceModeController.evaluateThermalCoolingState(true, 38.0f, 2))
     }
+
+    @Test
+    fun transsionHiberCommandsAndParser_gateOnSupportPropAndParseSwitchState() {
+        val applyCmds = PerformanceModeController.buildShizukuApplyCommands("id.vern.antigravity.turbo")
+        val hiberApply = applyCmds.firstOrNull { it.first == "tran_hiber" }?.second
+        assertTrue(hiberApply != null)
+        assertTrue(hiberApply!!.contains("ro.tran.hiber.support"))
+        assertTrue(hiberApply.contains("com.transsion.usf/.UsfMainService -policy -switch 1 false"))
+
+        val restoreCmd = PerformanceModeController.buildTranssionHiberRestoreCommand()
+        assertTrue(restoreCmd.contains("ro.tran.hiber.support"))
+        assertTrue(restoreCmd.contains("com.transsion.usf/.UsfMainService -policy -switch 1 true"))
+
+        assertEquals(
+            false,
+            PerformanceModeController.parseTranssionHiberSwitchResult(
+                "####Dump switch Policy State####\nPolicyId:1 PolicyType:POLICY_HIBER State:false"
+            )
+        )
+        assertEquals(
+            true,
+            PerformanceModeController.parseTranssionHiberSwitchResult(
+                "PolicyId:1 PolicyType:POLICY_HIBER State:true"
+            )
+        )
+        assertEquals(null, PerformanceModeController.parseTranssionHiberSwitchResult(""))
+
+        val readback = PerformanceModeController.parseShizukuReadback(
+            """
+            ===PHANTOM_SETTING===
+            false
+            ===PHANTOM_MAX===
+            max_phantom_processes=2147483647
+            ===DOZE===
+            user,id.vern.antigravity.turbo,10148
+            ===APPOPS===
+            RUN_ANY_IN_BACKGROUND: allow
+            ===BUCKET===
+            5
+            ===TRAN_HIBER===
+            support=1
+            PolicyId:1 PolicyType:POLICY_HIBER State:false
+            """.trimIndent(),
+            "id.vern.antigravity.turbo"
+        )
+        assertTrue(readback.tranHiberSupported)
+        assertEquals(true, readback.tranHiberBypassed)
+        assertEquals(4, readback.satisfiedCount)
+    }
 }

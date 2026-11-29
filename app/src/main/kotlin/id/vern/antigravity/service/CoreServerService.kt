@@ -406,6 +406,7 @@ class CoreServerService : Service() {
         dismissNotification()
         serviceScope.cancel()
         AcpSessionPool.invalidate("service_destroy")
+        PerformanceModeController.restoreTranssionHiberIfNeeded(this, timeoutMs = 2_000L)
         ShizukuManager.unbindUserService(this)
         stopBackgroundDaemon()
         gatewayServer?.stop()

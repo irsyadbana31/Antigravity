@@ -32,6 +32,8 @@ data class ShizukuTuningReadback(
     val dozeWhitelisted: Boolean? = null,
     val runAnyInBackgroundAllowed: Boolean? = null,
     val standbyBucket: Int? = null,
+    val tranHiberSupported: Boolean = false,
+    val tranHiberBypassed: Boolean? = null,
     val appliedAtMs: Long = 0L,
     val errorSummary: String? = null
 ) {
@@ -116,6 +118,9 @@ object PerformanceModeController {
     @Volatile
     private var appContextRef: Context? = null
 
+    @Volatile
+    private var lastTranHiberDisabledByUs: Boolean = false
+
     private val mutableStatus = MutableStateFlow(PerformanceStatusSnapshot())
     val status: StateFlow<PerformanceStatusSnapshot> = mutableStatus.asStateFlow()
 
@@ -143,6 +148,8 @@ object PerformanceModeController {
 
     fun isThermallyCoolingDown(): Boolean = isCoolingDown
 
+    fun isTranssionHiberBypassed(): Boolean = lastTranHiberDisabledByUs
+
     fun getCpuTopology(): CpuTopologyInfo {
         cachedTopology?.let { if (it.totalCpus > 0) return it }
         val detected = RustTurboBridge.detectCpuTopology()
@@ -165,8 +172,9 @@ object PerformanceModeController {
             isCoolingDown = false
             AcpSessionPool.setKeepWarmIndefinitely(false)
             unpinManagedProcesses(appCtx)
+            restoreTranssionHiberIfNeeded(appCtx)
             CoreServerService.setPerformanceMode(appCtx, active = false)
-            AppLogger.d(TAG, "Performance Mode disabled; restored normal idle reap & CPU affinity")
+            AppLogger.d(TAG, "Performance Mode disabled; restored normal idle reap, CPU affinity & OEM hiber policy")
             return refreshStatus(appCtx, includeShizukuReadback = false)
         }
 
@@ -329,8 +337,19 @@ object PerformanceModeController {
         }
 
         val errors = mutableListOf<String>()
+        var tranHiberBypassedNow: Boolean? = null
         for ((label, cmd) in buildShizukuApplyCommands(pkg)) {
             val res = ShizukuManager.executePrivileged(appCtx, cmd, timeoutMs = 8_000L)
+            if (label == "tran_hiber" && res.ok) {
+                val parsedSwitch = parseTranssionHiberSwitchResult(res.stdout)
+                if (parsedSwitch != null) {
+                    tranHiberBypassedNow = !parsedSwitch
+                    lastTranHiberDisabledByUs = !parsedSwitch
+                    if (!parsedSwitch) {
+                        AppLogger.d(TAG, "Disabled Transsion Usf_Hiber policy (POLICY_HIBER=false) via Shizuku")
+                    }
+                }
+            }
             if (!res.ok) {
                 val detail = res.error ?: res.stderr.trim().ifBlank { "exit=${res.exitCode}" }
                 errors.add("$label: ${detail.take(80)}")
@@ -339,12 +358,39 @@ object PerformanceModeController {
         }
 
         val readback = readbackShizukuTuning(appCtx)
+        val effectiveTranBypass = tranHiberBypassedNow ?: if (readback.tranHiberSupported) lastTranHiberDisabledByUs else null
         val merged = readback.copy(
+            tranHiberSupported = readback.tranHiberSupported || tranHiberBypassedNow != null,
+            tranHiberBypassed = effectiveTranBypass,
             appliedAtMs = System.currentTimeMillis(),
             errorSummary = errors.takeIf { it.isNotEmpty() }?.joinToString("; ")
         )
         lastShizukuReadback = merged
         return merged
+    }
+
+    fun restoreTranssionHiberIfNeeded(context: Context, timeoutMs: Long = 3_000L): Boolean {
+        if (!lastTranHiberDisabledByUs) return false
+        val appCtx = context.applicationContext
+        val shizukuCfg = ShizukuConfig.load(appCtx)
+        if (!shizukuCfg.enabled || !ShizukuManager.inspectStatus(appCtx).isReady) {
+            lastTranHiberDisabledByUs = false
+            return false
+        }
+        val res = ShizukuManager.executePrivileged(
+            appCtx,
+            buildTranssionHiberRestoreCommand(),
+            timeoutMs = timeoutMs
+        )
+        lastTranHiberDisabledByUs = false
+        lastShizukuReadback = lastShizukuReadback.copy(
+            tranHiberBypassed = if (lastShizukuReadback.tranHiberSupported) false else null
+        )
+        val restored = res.ok && parseTranssionHiberSwitchResult(res.stdout) == true
+        if (restored) {
+            AppLogger.d(TAG, "Restored Transsion Usf_Hiber policy (POLICY_HIBER=true) via Shizuku")
+        }
+        return restored
     }
 
     fun readbackShizukuTuning(context: Context): ShizukuTuningReadback {
@@ -554,8 +600,22 @@ object PerformanceModeController {
             "phantom_max" to "device_config set_sync_disabled_for_tests persistent; device_config put activity_manager max_phantom_processes 2147483647",
             "doze_whitelist" to "cmd deviceidle whitelist +$packageName",
             "appops_bg" to "cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow",
-            "standby_bucket" to "am set-standby-bucket $packageName active"
+            "standby_bucket" to "am set-standby-bucket $packageName active",
+            "tran_hiber" to "if [ \"\$(getprop ro.tran.hiber.support 2>/dev/null)\" = \"1\" ]; then dumpsys activity service com.transsion.usf/.UsfMainService -policy -switch 1 false; fi"
         )
+    }
+
+    internal fun buildTranssionHiberRestoreCommand(): String =
+        "if [ \"\$(getprop ro.tran.hiber.support 2>/dev/null)\" = \"1\" ]; then dumpsys activity service com.transsion.usf/.UsfMainService -policy -switch 1 true; fi"
+
+    /**
+     * Parses `dumpsys activity service com.transsion.usf/.UsfMainService -policy -switch 1 <bool>` output.
+     * Returns `true` if POLICY_HIBER is enabled (`State:true`), `false` if disabled (`State:false`), or `null` if absent.
+     */
+    internal fun parseTranssionHiberSwitchResult(stdout: String): Boolean? {
+        val match = Regex("""PolicyType:POLICY_HIBER\s+State:(true|false)""", RegexOption.IGNORE_CASE)
+            .find(stdout) ?: return null
+        return match.groupValues.getOrNull(1)?.equals("true", ignoreCase = true)
     }
 
     internal fun buildShizukuReadbackCommand(packageName: String): String {
@@ -570,7 +630,9 @@ object PerformanceModeController {
             "echo '===APPOPS==='",
             "cmd appops get $packageName RUN_ANY_IN_BACKGROUND 2>/dev/null || true",
             "echo '===BUCKET==='",
-            "am get-standby-bucket $packageName 2>/dev/null || true"
+            "am get-standby-bucket $packageName 2>/dev/null || true",
+            "echo '===TRAN_HIBER==='",
+            "echo \"support=\$(getprop ro.tran.hiber.support 2>/dev/null || true)\""
         ).joinToString("; ")
     }
 
@@ -619,13 +681,20 @@ object PerformanceModeController {
         val bucketRaw = sections["BUCKET"]?.toString()?.trim().orEmpty()
         val bucketVal = Regex("""\b(\d+)\b""").find(bucketRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
+        val tranRaw = sections["TRAN_HIBER"]?.toString().orEmpty()
+        val tranSupported = Regex("""support\s*=\s*1\b""").containsMatchIn(tranRaw)
+        val tranBypassed = parseTranssionHiberSwitchResult(tranRaw)?.let { !it }
+            ?: if (tranSupported && lastTranHiberDisabledByUs) true else null
+
         return ShizukuTuningReadback(
             shizukuAvailable = true,
             phantomProcsDisabled = phantomDisabled,
             maxPhantomProcesses = maxPhantom,
             dozeWhitelisted = dozeWhitelisted,
             runAnyInBackgroundAllowed = runAnyAllowed,
-            standbyBucket = bucketVal
+            standbyBucket = bucketVal,
+            tranHiberSupported = tranSupported,
+            tranHiberBypassed = tranBypassed
         )
     }
 }
