@@ -860,17 +860,59 @@ fun parseInlineMarkdown(
     val cacheKey = "${primaryColor.value}:${codeBgColor.value}:${codeTextColor.value}:${codeFontSize.value}:$text"
     inlineMarkdownCache.get(cacheKey)?.let { return it }
 
-    val result = buildAnnotatedString {
-        appendInlineMarkdown(
-            builder = this,
-            text = text,
-            start = 0,
-            end = text.length,
-            primaryColor = primaryColor,
-            codeBgColor = codeBgColor,
-            codeTextColor = codeTextColor,
-            codeFontSize = codeFontSize
-        )
+    val nativeInline = RustTurboBridge.parseInlineMarkdownNative(text)
+    val result = if (nativeInline != null) {
+        buildAnnotatedString {
+            append(nativeInline.plainText)
+            val maxLen = nativeInline.plainText.length
+            val codeStyle = SpanStyle(
+                fontFamily = FontFamily.Monospace,
+                background = codeBgColor,
+                color = codeTextColor,
+                fontSize = codeFontSize
+            )
+            val linkStyle = SpanStyle(
+                color = primaryColor,
+                textDecoration = TextDecoration.Underline,
+                fontWeight = FontWeight.Medium
+            )
+            val strikeStyle = SpanStyle(textDecoration = TextDecoration.LineThrough)
+            val boldItalicStyle = SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
+            val boldStyle = SpanStyle(fontWeight = FontWeight.Bold)
+            val italicStyle = SpanStyle(fontStyle = FontStyle.Italic)
+
+            for (sp in nativeInline.spans) {
+                val start = sp.start.coerceIn(0, maxLen)
+                val end = sp.end.coerceIn(start, maxLen)
+                if (end <= start) continue
+                when (sp.kind) {
+                    RustTurboBridge.INLINE_SPAN_CODE -> addStyle(codeStyle, start, end)
+                    RustTurboBridge.INLINE_SPAN_LINK -> {
+                        addStyle(linkStyle, start, end)
+                        if (sp.url.isNotEmpty()) {
+                            addStringAnnotation(tag = "URL", annotation = sp.url, start = start, end = end)
+                        }
+                    }
+                    RustTurboBridge.INLINE_SPAN_STRIKE -> addStyle(strikeStyle, start, end)
+                    RustTurboBridge.INLINE_SPAN_BOLD_ITALIC -> addStyle(boldItalicStyle, start, end)
+                    RustTurboBridge.INLINE_SPAN_BOLD -> addStyle(boldStyle, start, end)
+                    RustTurboBridge.INLINE_SPAN_ITALIC -> addStyle(italicStyle, start, end)
+                }
+            }
+        }
+    } else {
+        buildAnnotatedString {
+            appendInlineMarkdown(
+                builder = this,
+                text = text,
+                start = 0,
+                end = text.length,
+                primaryColor = primaryColor,
+                codeBgColor = codeBgColor,
+                codeTextColor = codeTextColor,
+                codeFontSize = codeFontSize
+            )
+        }
     }
     inlineMarkdownCache.put(cacheKey, result)
     return result

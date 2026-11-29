@@ -217,6 +217,86 @@ object RustTurboBridge {
         subagentDefaultTitle: String
     ): String?
 
+    @JvmStatic
+    private external fun nativeParseInlineMarkdown(text: String): String?
+
+    const val INLINE_SPAN_CODE = 0
+    const val INLINE_SPAN_LINK = 1
+    const val INLINE_SPAN_STRIKE = 2
+    const val INLINE_SPAN_BOLD_ITALIC = 3
+    const val INLINE_SPAN_BOLD = 4
+    const val INLINE_SPAN_ITALIC = 5
+
+    data class NativeInlineSpan(
+        val kind: Int,
+        val start: Int,
+        val end: Int,
+        val url: String = ""
+    )
+
+    data class NativeInlineMarkdownResult(
+        val plainText: String,
+        val spans: List<NativeInlineSpan>
+    )
+
+    fun parseInlineMarkdownNative(text: String): NativeInlineMarkdownResult? {
+        if (!isLoaded) {
+            recordFallbackCall()
+            return null
+        }
+        return try {
+            val raw = nativeParseInlineMarkdown(text)
+            val decoded = raw?.let { decodeInlineMarkdownPayload(it) }
+            if (decoded != null) {
+                recordNativeCall()
+                decoded
+            } else {
+                recordFallbackCall()
+                null
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "nativeParseInlineMarkdown failed: ${t.message}")
+            recordFallbackCall()
+            null
+        }
+    }
+
+    internal fun decodeInlineMarkdownPayload(encoded: String): NativeInlineMarkdownResult? {
+        if (encoded.isEmpty()) return null
+        val firstNl = encoded.indexOf('\n')
+        if (firstNl <= 0) return null
+        val plainLen = encoded.substring(0, firstNl).toIntOrNull() ?: return null
+        val plainStart = firstNl + 1
+        val plainEnd = plainStart + plainLen
+        if (plainEnd > encoded.length) return null
+        val plainText = encoded.substring(plainStart, plainEnd)
+
+        val countNl = encoded.indexOf('\n', plainEnd)
+        if (countNl < 0) return null
+        val spanCount = encoded.substring(plainEnd, countNl).toIntOrNull() ?: return null
+        if (spanCount == 0) return NativeInlineMarkdownResult(plainText, emptyList())
+
+        val spans = ArrayList<NativeInlineSpan>(spanCount)
+        var cur = countNl + 1
+        for (i in 0 until spanCount) {
+            val nl = encoded.indexOf('\n', cur)
+            if (nl < 0) return null
+            val header = encoded.substring(cur, nl)
+            val parts = header.split(' ')
+            if (parts.size != 4) return null
+            val kind = parts[0].toIntOrNull() ?: return null
+            val start = parts[1].toIntOrNull() ?: return null
+            val end = parts[2].toIntOrNull() ?: return null
+            val urlLen = parts[3].toIntOrNull() ?: return null
+            cur = nl + 1
+            if (cur + urlLen > encoded.length) return null
+            val url = if (urlLen > 0) encoded.substring(cur, cur + urlLen) else ""
+            cur += urlLen
+            spans.add(NativeInlineSpan(kind = kind, start = start, end = end, url = url))
+        }
+        return NativeInlineMarkdownResult(plainText, spans)
+    }
+
     const val SYNTAX_KIND_COMMENT = 0
     const val SYNTAX_KIND_STRING = 1
     const val SYNTAX_KIND_ANNOTATION = 2

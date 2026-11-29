@@ -8,6 +8,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write as IoWrite};
 
 mod acp_stream;
+mod benchmarks;
+mod inline_markdown;
 mod syntax_highlight;
 mod terminal_pipeline;
 mod transcript_parser;
@@ -1245,6 +1247,23 @@ pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nat
     };
     let json = transcript_parser::parse_transcript_messages_file(&path, &thought, &subagent);
     match env.new_string(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_vern_antigravity_nativebridge_RustTurboBridge_nativeParseInlineMarkdown(
+    mut env: JNIEnv,
+    _class: JClass,
+    text: JString,
+) -> jstring {
+    let input: String = match env.get_string(&text) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let encoded = inline_markdown::parse_inline_markdown_encoded(&input);
+    match env.new_string(encoded) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }

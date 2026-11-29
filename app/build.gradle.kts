@@ -29,8 +29,8 @@ android {
         // Must remain 28: Android 10+ (targetSdk >= 29) enforces SELinux execute_no_trans W^X,
         // blocking execve() on agy/node/python3 binaries inside app filesDir.
         targetSdk = 28
-        versionCode = 25
-        versionName = "1.2.13-turbo"
+        versionCode = 26
+        versionName = "1.2.14-turbo"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

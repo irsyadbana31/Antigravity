@@ -375,4 +375,25 @@ class RustTurboBridgeTest {
         assertEquals("Thought process", msgs[1].steps[0].title)
         assertEquals("file body", msgs[1].steps[1].detail)
     }
+
+    @Test
+    fun decodeInlineMarkdownPayload_decodesSpansAndUrlsWithEmoji() {
+        val plain = "🚀 bold doc"
+        val url = "https://example.com"
+        val encoded = buildString {
+            append("${plain.length}\n")
+            append(plain)
+            append("2\n")
+            append("${RustTurboBridge.INLINE_SPAN_BOLD} 3 7 0\n")
+            append("${RustTurboBridge.INLINE_SPAN_LINK} 8 11 ${url.length}\n")
+            append(url)
+        }
+        val decoded = RustTurboBridge.decodeInlineMarkdownPayload(encoded)
+        assertNotNull(decoded)
+        assertEquals(plain, decoded!!.plainText)
+        assertEquals(2, decoded.spans.size)
+        assertEquals(RustTurboBridge.NativeInlineSpan(RustTurboBridge.INLINE_SPAN_BOLD, 3, 7, ""), decoded.spans[0])
+        assertEquals(RustTurboBridge.NativeInlineSpan(RustTurboBridge.INLINE_SPAN_LINK, 8, 11, url), decoded.spans[1])
+        assertNull(RustTurboBridge.decodeInlineMarkdownPayload("bad"))
+    }
 }
