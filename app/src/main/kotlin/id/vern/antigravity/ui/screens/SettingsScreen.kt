@@ -5192,7 +5192,7 @@ private fun PerformanceModeSettingsSection(
                 PerformanceStatusRow(
                     label = "TranHiber OEM Guard",
                     value = tranValue,
-                    isHealthy = tranOk,
+                    isPositive = tranOk,
                     isWarning = tranWarn
                 )
             }
