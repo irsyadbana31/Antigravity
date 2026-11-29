@@ -140,11 +140,26 @@ class PerformanceModeControllerTest {
             ===TRAN_HIBER===
             support=1
             PolicyId:1 PolicyType:POLICY_HIBER State:false
+            uid=10148 pkgName=id.vern.antigravity.turbo type=user_white
             """.trimIndent(),
             "id.vern.antigravity.turbo"
         )
         assertTrue(readback.tranHiberSupported)
         assertEquals(true, readback.tranHiberBypassed)
+        assertEquals("user_white", readback.tranHiberAppType)
+        assertTrue(readback.tranHiberWhitelisted)
         assertEquals(4, readback.satisfiedCount)
+
+        val vulnerable = PerformanceModeController.parseShizukuReadback(
+            """
+            ===TRAN_HIBER===
+            support=1
+            uid=10148 pkgName=id.vern.antigravity.turbo type=third lastUnfreezeReason=bumpService
+            """.trimIndent(),
+            "id.vern.antigravity.turbo"
+        )
+        assertTrue(vulnerable.tranHiberSupported)
+        assertEquals("third", vulnerable.tranHiberAppType)
+        assertEquals(false, vulnerable.tranHiberWhitelisted)
     }
 }

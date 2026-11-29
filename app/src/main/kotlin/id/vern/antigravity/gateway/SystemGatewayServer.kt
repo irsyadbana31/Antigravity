@@ -752,6 +752,8 @@ class SystemGatewayServer(
             .put("performance_mode_active", CoreServerService.isPerformanceModeActive)
             .put("thermal_cooling_down", PerformanceModeController.isThermallyCoolingDown())
             .put("tran_hiber_bypassed", PerformanceModeController.isTranssionHiberBypassed())
+            .put("tran_hiber_app_type", PerformanceModeController.getTranssionHiberAppType() ?: "unknown")
+            .put("tran_hiber_whitelisted", PerformanceModeController.isTranssionHiberWhitelisted())
             .put("native_rust_loaded", nativeStats.isLoaded)
             .put("native_calls", nativeStats.nativeCalls)
             .put("native_fallback_calls", nativeStats.fallbackCalls)

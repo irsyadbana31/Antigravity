@@ -34,6 +34,7 @@ data class ShizukuTuningReadback(
     val standbyBucket: Int? = null,
     val tranHiberSupported: Boolean = false,
     val tranHiberBypassed: Boolean? = null,
+    val tranHiberAppType: String? = null,
     val appliedAtMs: Long = 0L,
     val errorSummary: String? = null
 ) {
@@ -42,6 +43,9 @@ data class ShizukuTuningReadback(
 
     val standbyActive: Boolean
         get() = standbyBucket != null && standbyBucket <= 10
+
+    val tranHiberWhitelisted: Boolean
+        get() = tranHiberAppType != null && tranHiberAppType.contains("white", ignoreCase = true)
 
     val satisfiedCount: Int
         get() = listOf(
@@ -149,6 +153,10 @@ object PerformanceModeController {
     fun isThermallyCoolingDown(): Boolean = isCoolingDown
 
     fun isTranssionHiberBypassed(): Boolean = lastTranHiberDisabledByUs
+
+    fun getTranssionHiberAppType(): String? = lastShizukuReadback.tranHiberAppType
+
+    fun isTranssionHiberWhitelisted(): Boolean = lastShizukuReadback.tranHiberWhitelisted
 
     fun getCpuTopology(): CpuTopologyInfo {
         cachedTopology?.let { if (it.totalCpus > 0) return it }
@@ -632,7 +640,8 @@ object PerformanceModeController {
             "echo '===BUCKET==='",
             "am get-standby-bucket $packageName 2>/dev/null || true",
             "echo '===TRAN_HIBER==='",
-            "echo \"support=\$(getprop ro.tran.hiber.support 2>/dev/null || true)\""
+            "s=\$(getprop ro.tran.hiber.support 2>/dev/null || true); echo \"support=\$s\"; " +
+                "if [ \"\$s\" = \"1\" ]; then dumpsys activity service com.transsion.usf/.UsfMainService -hiber 2>/dev/null | grep -F 'pkgName=$packageName' | head -n 1 || true; fi"
         ).joinToString("; ")
     }
 
@@ -685,6 +694,7 @@ object PerformanceModeController {
         val tranSupported = Regex("""support\s*=\s*1\b""").containsMatchIn(tranRaw)
         val tranBypassed = parseTranssionHiberSwitchResult(tranRaw)?.let { !it }
             ?: if (tranSupported && lastTranHiberDisabledByUs) true else null
+        val tranAppType = Regex("""\btype=([A-Za-z0-9_.-]+)""").find(tranRaw)?.groupValues?.getOrNull(1)
 
         return ShizukuTuningReadback(
             shizukuAvailable = true,
@@ -694,7 +704,8 @@ object PerformanceModeController {
             runAnyInBackgroundAllowed = runAnyAllowed,
             standbyBucket = bucketVal,
             tranHiberSupported = tranSupported,
-            tranHiberBypassed = tranBypassed
+            tranHiberBypassed = tranBypassed,
+            tranHiberAppType = tranAppType
         )
     }
 }

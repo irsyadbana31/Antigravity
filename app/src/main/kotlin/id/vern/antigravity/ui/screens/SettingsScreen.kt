@@ -5180,6 +5180,22 @@ private fun PerformanceModeSettingsSection(
             PerformanceStatusRow(stringResource(R.string.perf_label_doze), dozeValue, tuning.dozeWhitelisted == true)
             PerformanceStatusRow(stringResource(R.string.perf_label_appops), appopsValue, tuning.runAnyInBackgroundAllowed == true)
             PerformanceStatusRow(stringResource(R.string.perf_label_bucket), bucketValue, tuning.standbyActive)
+            if (tuning.tranHiberSupported) {
+                val tranValue = when {
+                    tuning.tranHiberWhitelisted -> "Protected (${tuning.tranHiberAppType})"
+                    tuning.tranHiberAppType != null -> "Vulnerable (${tuning.tranHiberAppType}) · Set Unrestricted"
+                    tuning.tranHiberBypassed == true -> "Policy bypassed"
+                    else -> stringResource(R.string.perf_val_not_checked)
+                }
+                val tranOk = tuning.tranHiberWhitelisted || (tuning.tranHiberAppType == null && tuning.tranHiberBypassed == true)
+                val tranWarn = !tuning.tranHiberWhitelisted && tuning.tranHiberAppType != null
+                PerformanceStatusRow(
+                    label = "TranHiber OEM Guard",
+                    value = tranValue,
+                    isHealthy = tranOk,
+                    isWarning = tranWarn
+                )
+            }
             PerformanceStatusRow(
                 stringResource(R.string.perf_label_affinity),
                 affinityValue,
@@ -5243,6 +5259,31 @@ private fun PerformanceModeSettingsSection(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            }
+
+            if (tuning.tranHiberSupported && !tuning.tranHiberWhitelisted) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val intent = android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package", context.packageName, null)
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                        } catch (_: Throwable) {
+                        }
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Open App Battery Usage (Fix TranHiber Freeze)",
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
