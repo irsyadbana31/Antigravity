@@ -185,8 +185,10 @@ class SettingsPreferencesDelegate {
             prefEditor.apply()
         }
         val cachedCliJson = prefs.getString(AntigravityViewModel.KEY_CLI_MODELS_JSON, null)
-        if (!cachedCliJson.isNullOrBlank()) {
-            onCliModelsDecoded(AgyModelsService.decodeCliModels(cachedCliJson))
+        val decodedCliModels = if (!cachedCliJson.isNullOrBlank()) {
+            AgyModelsService.decodeCliModels(cachedCliJson).also { onCliModelsDecoded(it) }
+        } else {
+            emptyList()
         }
         mutableThinkingBudget.value = budget
         mutableVerboseThinking.value = verbose
@@ -214,11 +216,11 @@ class SettingsPreferencesDelegate {
         val savedOrchExecutor = prefs.getString(AntigravityViewModel.KEY_ORCHESTRATOR_EXECUTOR_CLI_ID, "")?.trim().orEmpty()
         val initialOrch = if (savedOrchPlanner.isNotBlank() || savedOrchExecutor.isNotBlank()) {
             OrchestratorConfig(
-                plannerCliId = AgyModelsService.cleanModelId(savedOrchPlanner),
-                executorCliId = AgyModelsService.cleanModelId(savedOrchExecutor)
-            ).also { OrchestratorConfigService.saveToSettingsFiles(context, it) }
+                plannerCliId = OrchestratorConfigService.labelOrIdToCliId(savedOrchPlanner, decodedCliModels),
+                executorCliId = OrchestratorConfigService.labelOrIdToCliId(savedOrchExecutor, decodedCliModels)
+            ).also { OrchestratorConfigService.saveToSettingsFiles(context, it, decodedCliModels) }
         } else {
-            OrchestratorConfigService.loadFromSettingsFiles(context).also { fromDisk ->
+            OrchestratorConfigService.loadFromSettingsFiles(context, decodedCliModels).also { fromDisk ->
                 if (fromDisk.isCustom) {
                     prefs.edit()
                         .putString(AntigravityViewModel.KEY_ORCHESTRATOR_PLANNER_CLI_ID, fromDisk.plannerCliId)
@@ -304,7 +306,7 @@ class SettingsPreferencesDelegate {
         }
         editor.apply()
 
-        OrchestratorConfigService.saveToSettingsFiles(context, newConfig)
+        OrchestratorConfigService.saveToSettingsFiles(context, newConfig, cliModels)
         onLog(
             "Model",
             "Orchestrator config updated: planner=${cleanPlanner.ifBlank { "auto" }}, executor=${cleanExecutor.ifBlank { "auto" }}"

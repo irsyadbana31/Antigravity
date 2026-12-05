@@ -117,7 +117,7 @@ object OrchestratorConfigService {
     fun shortModelLabel(cliId: String, catalog: List<CliModel>, fallbackLabel: String = "Auto"): String {
         val clean = cliId.trim()
         if (clean.isEmpty()) return fallbackLabel
-        val matched = catalog.firstOrNull { it.cliId.equals(clean, ignoreCase = true) }
+        val matched = catalog.firstOrNull { it.cliId.equals(clean, ignoreCase = true) || it.label.equals(clean, ignoreCase = true) }
         if (matched != null) {
             val shortName = matched.displayName
                 .removePrefix("Gemini 4 ")
@@ -136,15 +136,119 @@ object OrchestratorConfigService {
         return "$p → $e"
     }
 
-    fun loadFromSettingsFiles(context: Context): OrchestratorConfig {
+    private val TRAILING_LABEL_EFFORT_REGEX = Regex("\\s*\\((Low|Medium|High|XHigh|Max)\\)\\s*$", RegexOption.IGNORE_CASE)
+    private val TRAILING_SLUG_EFFORT_REGEX = Regex("-(low|medium|high|xhigh|max)$", RegexOption.IGNORE_CASE)
+    private val CLAUDE_VERSION_SERIES = setOf("opus", "sonnet", "haiku")
+
+    fun cliIdToLabel(cliIdOrLabel: String, catalog: List<CliModel> = emptyList()): String {
+        val raw = cliIdOrLabel.trim()
+        if (raw.isEmpty()) return ""
+        val matched = catalog.firstOrNull {
+            it.label.equals(raw, ignoreCase = true) || it.cliId.equals(raw, ignoreCase = true)
+        }
+        if (matched != null) {
+            return matched.label
+        }
+        if (raw.contains(' ') || raw.contains('(')) {
+            return raw
+        }
+
+        val clean = AgyModelsService.cleanModelId(raw)
+        if (clean.isEmpty()) return ""
+        val effortMatch = TRAILING_SLUG_EFFORT_REGEX.find(clean)
+        val normalizedEffort = effortMatch?.groupValues?.get(1)?.let { AgyModelsService.normalizeEffort(it) }
+        val baseSlug = if (effortMatch != null) {
+            clean.substring(0, effortMatch.range.first)
+        } else {
+            clean
+        }
+        val tokens = baseSlug.split('-').filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return clean
+
+        val formatted = mutableListOf<String>()
+        var i = 0
+        while (i < tokens.size) {
+            val tok = tokens[i]
+            val lower = tok.lowercase()
+            if (lower == "gpt") {
+                formatted.add("GPT")
+                i++
+                continue
+            }
+            if (lower in CLAUDE_VERSION_SERIES) {
+                formatted.add(tok.replaceFirstChar { it.uppercaseChar() })
+                if (i + 2 < tokens.size && tokens[i + 1].all { it.isDigit() } && tokens[i + 2].all { it.isDigit() }) {
+                    formatted.add("${tokens[i + 1]}.${tokens[i + 2]}")
+                    i += 3
+                    continue
+                }
+                i++
+                continue
+            }
+            formatted.add(tok.replaceFirstChar { it.uppercaseChar() })
+            i++
+        }
+        val baseLabel = formatted.joinToString(" ")
+        return if (!normalizedEffort.isNullOrBlank()) "$baseLabel ($normalizedEffort)" else baseLabel
+    }
+
+    fun labelOrIdToCliId(raw: String, catalog: List<CliModel> = emptyList()): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val matched = catalog.firstOrNull {
+            it.cliId.equals(trimmed, ignoreCase = true) || it.label.equals(trimmed, ignoreCase = true)
+        }
+        if (matched != null) {
+            return matched.cliId
+        }
+        if (!trimmed.contains(' ') && !trimmed.contains('(')) {
+            return AgyModelsService.cleanModelId(trimmed)
+        }
+
+        val effortMatch = TRAILING_LABEL_EFFORT_REGEX.find(trimmed)
+        val effortSlug = effortMatch?.groupValues?.get(1)?.lowercase()
+        val basePart = if (effortMatch != null) {
+            trimmed.substring(0, effortMatch.range.first).trim()
+        } else {
+            trimmed
+        }
+        val normalizedBase = basePart
+            .lowercase()
+            .replace('.', '-')
+            .replace(Regex("\\s+"), "-")
+            .trim('-')
+        val slug = if (!effortSlug.isNullOrBlank() && normalizedBase.isNotBlank()) {
+            "$normalizedBase-$effortSlug"
+        } else {
+            normalizedBase
+        }
+        return AgyModelsService.cleanModelId(slug)
+    }
+
+    fun buildCliSettingsJson(config: OrchestratorConfig, catalog: List<CliModel> = emptyList()): String? {
+        if (!config.isCustom) return null
+        val plannerLabel = cliIdToLabel(config.plannerCliId, catalog)
+        val executorLabel = cliIdToLabel(config.executorCliId, catalog)
+        if (plannerLabel.isBlank() && executorLabel.isBlank()) return null
+
+        val orchObj = JSONObject().apply {
+            if (plannerLabel.isNotBlank()) put("planner", plannerLabel)
+            if (executorLabel.isNotBlank()) put("executor", executorLabel)
+        }
+        return JSONObject().apply {
+            put("orchestrator", orchObj)
+        }.toString()
+    }
+
+    fun loadFromSettingsFiles(context: Context, catalog: List<CliModel> = emptyList()): OrchestratorConfig {
         val primary = getCandidateSettingsFiles(context)
             .filter { it.exists() && it.canRead() }
             .maxByOrNull { it.lastModified() }
             ?: return OrchestratorConfig()
-        return readFromSettingsFile(primary)
+        return readFromSettingsFile(primary, catalog)
     }
 
-    internal fun readFromSettingsFile(settingsFile: File): OrchestratorConfig {
+    internal fun readFromSettingsFile(settingsFile: File, catalog: List<CliModel> = emptyList()): OrchestratorConfig {
         return try {
             if (!settingsFile.exists() || !settingsFile.canRead()) return OrchestratorConfig()
             val text = settingsFile.readText(Charsets.UTF_8).trim()
@@ -152,25 +256,33 @@ object OrchestratorConfigService {
             val root = JSONObject(text)
             val orch = root.optJSONObject("orchestrator") ?: return OrchestratorConfig()
             OrchestratorConfig(
-                plannerCliId = AgyModelsService.cleanModelId(orch.optString("planner", "")),
-                executorCliId = AgyModelsService.cleanModelId(orch.optString("executor", ""))
+                plannerCliId = labelOrIdToCliId(orch.optString("planner", ""), catalog),
+                executorCliId = labelOrIdToCliId(orch.optString("executor", ""), catalog)
             )
         } catch (_: Exception) {
             OrchestratorConfig()
         }
     }
 
-    fun saveToSettingsFiles(context: Context, config: OrchestratorConfig): Boolean {
+    fun saveToSettingsFiles(
+        context: Context,
+        config: OrchestratorConfig,
+        catalog: List<CliModel> = emptyList()
+    ): Boolean {
         var anyChanged = false
         for (file in getCandidateSettingsFiles(context)) {
-            if (writeToSettingsFile(file, config)) {
+            if (writeToSettingsFile(file, config, catalog)) {
                 anyChanged = true
             }
         }
         return anyChanged
     }
 
-    internal fun writeToSettingsFile(settingsFile: File, config: OrchestratorConfig): Boolean {
+    internal fun writeToSettingsFile(
+        settingsFile: File,
+        config: OrchestratorConfig,
+        catalog: List<CliModel> = emptyList()
+    ): Boolean {
         return try {
             settingsFile.parentFile?.mkdirs()
             val existingRaw = if (settingsFile.exists() && settingsFile.canRead()) {
@@ -185,15 +297,15 @@ object OrchestratorConfigService {
                 JSONObject()
             }
 
-            val cleanPlanner = AgyModelsService.cleanModelId(config.plannerCliId)
-            val cleanExecutor = AgyModelsService.cleanModelId(config.executorCliId)
+            val plannerLabel = cliIdToLabel(config.plannerCliId, catalog)
+            val executorLabel = cliIdToLabel(config.executorCliId, catalog)
 
-            if (cleanPlanner.isBlank() && cleanExecutor.isBlank()) {
+            if (plannerLabel.isBlank() && executorLabel.isBlank()) {
                 root.remove("orchestrator")
             } else {
                 val orchObj = JSONObject().apply {
-                    if (cleanPlanner.isNotBlank()) put("planner", cleanPlanner)
-                    if (cleanExecutor.isNotBlank()) put("executor", cleanExecutor)
+                    if (plannerLabel.isNotBlank()) put("planner", plannerLabel)
+                    if (executorLabel.isNotBlank()) put("executor", executorLabel)
                 }
                 root.put("orchestrator", orchObj)
             }

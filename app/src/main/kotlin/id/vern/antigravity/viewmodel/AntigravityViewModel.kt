@@ -549,6 +549,13 @@ class AntigravityViewModel : ViewModel() {
             .putLong(KEY_CLI_MODELS_FETCHED_AT, System.currentTimeMillis())
             .apply()
         reconcileSelectionWithCatalog(prefs, models)
+        if (orchestratorConfig.value.isCustom) {
+            id.vern.antigravity.service.OrchestratorConfigService.saveToSettingsFiles(
+                context.applicationContext,
+                orchestratorConfig.value,
+                models
+            )
+        }
     }
 
     private fun reconcileSelectionWithCatalog(prefs: android.content.SharedPreferences, catalog: List<CliModel>) {
@@ -2781,6 +2788,24 @@ class AntigravityViewModel : ViewModel() {
                             args.add("--model")
                             args.add(cliId)
                         }
+                        val currentOrchConfig = orchestratorConfig.value
+                        val isOrchestratorTurn = id.vern.antigravity.service.OrchestratorConfigService.isOrchestratorModel(cliId, model)
+                        val customOrchSettingsJson = if (isOrchestratorTurn && currentOrchConfig.isCustom) {
+                            id.vern.antigravity.service.OrchestratorConfigService.buildCliSettingsJson(
+                                currentOrchConfig,
+                                mutableCliModels.value
+                            )
+                        } else null
+                        if (customOrchSettingsJson != null) {
+                            args.add("--settings")
+                            args.add(customOrchSettingsJson)
+                            val pairSummary = id.vern.antigravity.service.OrchestratorConfigService.formatPairSummary(
+                                currentOrchConfig,
+                                mutableCliModels.value
+                            )
+                            addLog("Agent", "Custom Orchestrator active via stream-json: $pairSummary")
+                            TerminalSessionManager.appendAgyLine("[AGY] Orchestrator roles: $pairSummary")
+                        }
                         if (validWsDir != null) {
                             args.add("--add-dir")
                             args.add(validWsDir.absolutePath)
@@ -2911,7 +2936,7 @@ class AntigravityViewModel : ViewModel() {
                             }
                         }
 
-                        val useAcp = currentSec != "request review" && currentSec != "request_review"
+                        val useAcp = currentSec != "request review" && currentSec != "request_review" && customOrchSettingsJson == null
                         exitCode = if (useAcp) {
                             EngineExecutor.executeAgyAcpTurn(
                                 context = context,
