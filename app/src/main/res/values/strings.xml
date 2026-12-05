@@ -42,7 +42,7 @@
     <string name="chat_file_attached">File attached</string>
     <string name="chat_remove_attachment">Remove attachment</string>
     <string name="chat_attached_files_prompt">Please inspect the attached file(s).</string>
-    <string name="chat_attachment_limit_reached">Maximum 5 attachments allowed</string>
+    <string name="chat_attachment_limit_reached">Maximum 25 attachments allowed</string>
     <string name="chat_empty_history">No messages yet</string>
     <string name="chat_clear">Clear Chat</string>
     <string name="chat_thinking">Antigravity is processing...</string>
@@ -814,5 +814,23 @@
     <string name="orchestrator_configure_btn">Configure</string>
     <string name="orchestrator_enterprise_note">Gemini Enterprise uses Carbon (High) → Hydrogen (High) automatically. Custom role selection requires Google AI Pro or Ultra.</string>
     <string name="orchestrator_empty_models_hint">Refresh models to configure Orchestrator planner and executor roles.</string>
+
+    <!-- Multi-Select File Picker -->
+    <string name="chat_attachment_clear_all">Clear all</string>
+    <string name="picker_title">Attach Files</string>
+    <string name="picker_system_btn">System Picker</string>
+    <string name="picker_select_all">Select all</string>
+    <string name="picker_deselect_all">Deselect all</string>
+    <string name="picker_attach_n">Attach (%1$d)</string>
+    <string name="picker_empty_folder">No accessible files here</string>
+    <string name="picker_search_hint">Filter files in this folder…</string>
+    <string name="picker_tab_workspace">Workspace</string>
+    <string name="picker_tab_download">Download</string>
+    <string name="picker_tab_storage">Storage</string>
+    <string name="picker_tab_home">Home</string>
+    <string name="picker_already_attached">Attached</string>
+    <string name="picker_sort_newest">Newest</string>
+    <string name="picker_sort_name">A-Z</string>
+    <string name="picker_selected_summary">%1$d selected · %2$d slots left</string>
 </resources>
 

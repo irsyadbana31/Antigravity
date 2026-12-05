@@ -208,6 +208,8 @@ fun ChatInputBar(
     onModelSelectorClick: () -> Unit,
     onAttachFileClick: () -> Unit,
     onRemoveAttachment: (AttachedFile) -> Unit,
+    maxAttachments: Int = id.vern.antigravity.viewmodel.AntigravityViewModel.MAX_ATTACHMENTS,
+    onClearAllAttachments: () -> Unit = {},
     onVoiceInputClick: (() -> Unit)? = null,
     onStopExecution: () -> Unit = {},
     onProcessQueuedMessageNow: (String) -> Unit = {},
@@ -884,45 +886,77 @@ fun ChatInputBar(
             ) {
 
                 AnimatedVisibility(visible = attachedFiles.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 6.dp)
                     ) {
-                        attachedFiles.forEach { file ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                tonalElevation = 1.dp
+                        if (attachedFiles.size >= 2) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                                Text(
+                                    text = "${attachedFiles.size}/$maxAttachments",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = stringResource(R.string.chat_attachment_clear_all),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onClearAllAttachments() }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 104.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            attachedFiles.forEach { file ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    tonalElevation = 1.dp
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AttachFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = file.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        modifier = Modifier.widthIn(max = 140.dp)
-                                    )
-                                    IconButton(
-                                        onClick = { onRemoveAttachment(file) },
-                                        modifier = Modifier.size(20.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = stringResource(R.string.chat_attachment_remove),
-                                            modifier = Modifier.size(12.dp)
+                                            imageVector = Icons.Default.AttachFile,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = file.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            modifier = Modifier.widthIn(max = 140.dp)
+                                        )
+                                        IconButton(
+                                            onClick = { onRemoveAttachment(file) },
+                                            modifier = Modifier.size(20.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = stringResource(R.string.chat_attachment_remove),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -993,7 +1027,7 @@ fun ChatInputBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
 
-                    val canAddMoreAttachments = attachedFiles.size < 5
+                    val canAddMoreAttachments = attachedFiles.size < maxAttachments
                     Box(
                         modifier = Modifier
                             .requiredSize(36.dp)

@@ -153,6 +153,7 @@ import id.vern.antigravity.ui.components.ChatBubble
 import id.vern.antigravity.ui.components.ChatInputBar
 import id.vern.antigravity.ui.components.GoogleSignInDialog
 import id.vern.antigravity.ui.components.ModelSelectorDialog
+import id.vern.antigravity.ui.components.MultiFilePickerSheet
 import id.vern.antigravity.ui.theme.AntigravityGreen
 import id.vern.antigravity.ui.theme.AntigravityRed
 import id.vern.antigravity.viewmodel.AntigravityViewModel
@@ -277,20 +278,15 @@ fun ChatScreen(
         viewModel.checkForOtaUpdates(context)
     }
 
+    var showMultiFilePicker by remember { mutableStateOf(false) }
+
     val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
+        contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        val currentCount = attachedFiles.size
-        val remaining = (5 - currentCount).coerceAtLeast(0)
-        if (remaining <= 0) {
-            Toast.makeText(context, context.getString(R.string.chat_attachment_limit_reached), Toast.LENGTH_SHORT).show()
-            return@rememberLauncherForActivityResult
-        }
-        uris.take(remaining).forEach { uri ->
-            viewModel.addAttachment(context, uri)
-        }
-        if (uris.size > remaining) {
-            Toast.makeText(context, context.getString(R.string.chat_attachment_limit_reached), Toast.LENGTH_SHORT).show()
+        if (uris.isNotEmpty()) {
+            viewModel.addAttachments(context, uris) {
+                Toast.makeText(context, context.getString(R.string.chat_attachment_limit_reached), Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -2365,13 +2361,15 @@ fun ChatScreen(
                     },
                     onModelSelectorClick = { viewModel.showModelSelector() },
                     onAttachFileClick = {
-                        if (attachedFiles.size >= 5) {
+                        if (attachedFiles.size >= AntigravityViewModel.MAX_ATTACHMENTS) {
                             Toast.makeText(context, context.getString(R.string.chat_attachment_limit_reached), Toast.LENGTH_SHORT).show()
                         } else {
-                            filePicker.launch("*/*")
+                            showMultiFilePicker = true
                         }
                     },
                     onRemoveAttachment = { file -> viewModel.removeAttachment(file) },
+                    maxAttachments = AntigravityViewModel.MAX_ATTACHMENTS,
+                    onClearAllAttachments = { viewModel.clearAllAttachments() },
                     onStopExecution = { viewModel.stopAiExecution() },
                     onProcessQueuedMessageNow = { id -> viewModel.processQueuedMessageNow(context, id) },
                     onEditQueuedMessage = { id -> viewModel.editQueuedMessage(id) },
@@ -2391,6 +2389,25 @@ fun ChatScreen(
                 )
             }
         }
+    }
+
+    if (showMultiFilePicker) {
+        MultiFilePickerSheet(
+            workspacePath = currentWorkspace,
+            alreadyAttachedPaths = attachedFiles.mapNotNull { it.localPath }.toSet(),
+            currentAttachmentCount = attachedFiles.size,
+            maxAttachments = AntigravityViewModel.MAX_ATTACHMENTS,
+            onFilesSelected = { files ->
+                viewModel.addLocalFiles(context, files) {
+                    Toast.makeText(context, context.getString(R.string.chat_attachment_limit_reached), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenSystemPicker = {
+                showMultiFilePicker = false
+                filePicker.launch(arrayOf("*/*"))
+            },
+            onDismissRequest = { showMultiFilePicker = false }
+        )
     }
 
     if (showModelSelector) {

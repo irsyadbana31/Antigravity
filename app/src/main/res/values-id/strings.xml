@@ -42,7 +42,7 @@
     <string name="chat_file_attached">Berkas dilampirkan</string>
     <string name="chat_remove_attachment">Hapus lampiran</string>
     <string name="chat_attached_files_prompt">Silakan periksa berkas terlampir.</string>
-    <string name="chat_attachment_limit_reached">Maksimal 5 lampiran</string>
+    <string name="chat_attachment_limit_reached">Maksimal 25 lampiran</string>
     <string name="chat_empty_history">Belum ada pesan</string>
     <string name="chat_clear">Hapus Chat</string>
     <string name="chat_thinking">Antigravity sedang memproses...</string>
@@ -814,5 +814,23 @@
     <string name="orchestrator_configure_btn">Atur</string>
     <string name="orchestrator_enterprise_note">Gemini Enterprise otomatis memakai Carbon (High) → Hydrogen (High). Pemilihan role kustom hanya tersedia di Google AI Pro atau Ultra.</string>
     <string name="orchestrator_empty_models_hint">Segarkan daftar model untuk mengatur role Planner dan Executor Orchestrator.</string>
+
+    <!-- Multi-Select File Picker -->
+    <string name="chat_attachment_clear_all">Hapus semua</string>
+    <string name="picker_title">Lampirkan File</string>
+    <string name="picker_system_btn">Pemilih Sistem</string>
+    <string name="picker_select_all">Pilih semua</string>
+    <string name="picker_deselect_all">Batal semua</string>
+    <string name="picker_attach_n">Lampirkan (%1$d)</string>
+    <string name="picker_empty_folder">Tidak ada file yang dapat diakses</string>
+    <string name="picker_search_hint">Cari file di folder ini…</string>
+    <string name="picker_tab_workspace">Workspace</string>
+    <string name="picker_tab_download">Download</string>
+    <string name="picker_tab_storage">Penyimpanan</string>
+    <string name="picker_tab_home">Home</string>
+    <string name="picker_already_attached">Terlampir</string>
+    <string name="picker_sort_newest">Terbaru</string>
+    <string name="picker_sort_name">A-Z</string>
+    <string name="picker_selected_summary">%1$d dipilih · sisa %2$d slot</string>
 </resources>
 

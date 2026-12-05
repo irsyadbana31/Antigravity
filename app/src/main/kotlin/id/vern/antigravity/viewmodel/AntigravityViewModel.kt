@@ -233,6 +233,7 @@ class AntigravityViewModel : ViewModel() {
         const val KEY_CUSTOMIZATION_TRACKING = "ag_customization_tracking"
         const val KEY_CUSTOMIZATION_LAST_CHECK = "ag_customization_last_check"
         const val QUOTA_AUTO_REFRESH_TTL_MS = 3L * 60L * 1000L
+        const val MAX_ATTACHMENTS = id.vern.antigravity.util.AttachmentBatchHelper.MAX_ATTACHMENTS
 
         internal fun parseDaemonTasksJson(text: String): List<DaemonTask> {
             val tasks = mutableListOf<DaemonTask>()
@@ -1633,7 +1634,7 @@ class AntigravityViewModel : ViewModel() {
     }
 
     fun addAttachment(context: Context, uri: Uri): Boolean {
-        if (mutableAttachedFiles.value.size >= 5) {
+        if (mutableAttachedFiles.value.size >= MAX_ATTACHMENTS) {
             return false
         }
         try {
@@ -1648,7 +1649,8 @@ class AntigravityViewModel : ViewModel() {
                     if (sizeIndex != -1) size = it.getLong(sizeIndex)
                 }
             }
-            val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            val mimeType = context.contentResolver.getType(uri)
+                ?: id.vern.antigravity.util.AttachmentBatchHelper.guessMimeType(name)
 
             val uploadsDir = File(context.filesDir, "uploads").apply { mkdirs() }
             uploadsDir.setReadable(true, false)
@@ -1656,7 +1658,8 @@ class AntigravityViewModel : ViewModel() {
             try { android.system.Os.chmod(uploadsDir.absolutePath, 493) } catch (e: Exception) {}
 
             val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val targetFile = File(uploadsDir, "${System.currentTimeMillis()}_$safeName")
+            val uniquePrefix = "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+            val targetFile = File(uploadsDir, "${uniquePrefix}_$safeName")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 targetFile.outputStream().use { output -> input.copyTo(output) }
             }
@@ -1671,12 +1674,103 @@ class AntigravityViewModel : ViewModel() {
                 mimeType = mimeType,
                 localPath = targetFile.absolutePath
             )
-            mutableAttachedFiles.update { if (it.size < 5) it + file else it }
+            mutableAttachedFiles.update { if (it.size < MAX_ATTACHMENTS) it + file else it }
             addLog("Chat", "Attached file: $name (${file.formattedSize})")
             return true
         } catch (e: Exception) {
             addLog("Chat", "Error attaching file: ${e.message}", isError = true)
             return false
+        }
+    }
+
+    fun addAttachments(context: Context, uris: List<Uri>, onLimitReached: (() -> Unit)? = null) {
+        if (uris.isEmpty()) return
+        val appCtx = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentCount = mutableAttachedFiles.value.size
+            val remaining = (MAX_ATTACHMENTS - currentCount).coerceAtLeast(0)
+            if (remaining <= 0) {
+                if (onLimitReached != null) {
+                    withContext(Dispatchers.Main) { onLimitReached() }
+                }
+                return@launch
+            }
+            val hitLimit = uris.size > remaining
+            uris.take(remaining).forEach { uri ->
+                addAttachment(appCtx, uri)
+            }
+            if (hitLimit && onLimitReached != null) {
+                withContext(Dispatchers.Main) { onLimitReached() }
+            }
+        }
+    }
+
+    fun addLocalFiles(context: Context, files: List<File>, onLimitReached: (() -> Unit)? = null) {
+        if (files.isEmpty()) return
+        val appCtx = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentList = mutableAttachedFiles.value
+            val alreadyPaths = currentList.mapNotNull { it.localPath }.toSet()
+            val (accepted, hitLimit) = id.vern.antigravity.util.AttachmentBatchHelper.selectFilesWithinLimit(
+                candidates = files,
+                alreadyAttachedPaths = alreadyPaths,
+                currentCount = currentList.size,
+                maxAttachments = MAX_ATTACHMENTS
+            )
+            val wsPath = workspacePath.value.trim()
+            val wsDir = if (wsPath.isNotBlank()) File(wsPath) else null
+            val uploadsDir = File(appCtx.filesDir, "uploads").apply {
+                mkdirs()
+                setReadable(true, false)
+                setExecutable(true, false)
+                try { android.system.Os.chmod(absolutePath, 493) } catch (_: Exception) {}
+            }
+
+            val newAttachments = mutableListOf<AttachedFile>()
+            for (src in accepted) {
+                try {
+                    val inWorkspace = wsDir != null && runCatching {
+                        src.canonicalPath.startsWith(wsDir.canonicalPath)
+                    }.getOrDefault(false)
+                    val useDirect = (inWorkspace || src.length() > id.vern.antigravity.util.AttachmentBatchHelper.DIRECT_REFERENCE_SIZE_THRESHOLD_BYTES) && src.canRead()
+                    val resolvedPath = if (useDirect) {
+                        src.absolutePath
+                    } else {
+                        val safeName = src.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        val uniquePrefix = "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+                        val targetFile = File(uploadsDir, "${uniquePrefix}_$safeName")
+                        src.inputStream().use { input ->
+                            targetFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        targetFile.setReadable(true, false)
+                        try { android.system.Os.chmod(targetFile.absolutePath, 420) } catch (_: Exception) {}
+                        targetFile.absolutePath
+                    }
+
+                    val attached = AttachedFile(
+                        id = UUID.randomUUID().toString(),
+                        uri = Uri.fromFile(src),
+                        name = src.name,
+                        sizeBytes = src.length(),
+                        mimeType = id.vern.antigravity.util.AttachmentBatchHelper.guessMimeType(src.name),
+                        localPath = resolvedPath
+                    )
+                    newAttachments.add(attached)
+                    addLog("Chat", "Attached file: ${src.name} (${attached.formattedSize})")
+                } catch (e: Exception) {
+                    addLog("Chat", "Error attaching local file ${src.name}: ${e.message}", isError = true)
+                }
+            }
+
+            if (newAttachments.isNotEmpty()) {
+                mutableAttachedFiles.update { current ->
+                    val available = (MAX_ATTACHMENTS - current.size).coerceAtLeast(0)
+                    current + newAttachments.take(available)
+                }
+            }
+            if (hitLimit && onLimitReached != null) {
+                withContext(Dispatchers.Main) { onLimitReached() }
+            }
         }
     }
 
@@ -1690,6 +1784,23 @@ class AntigravityViewModel : ViewModel() {
             }
         }
         mutableAttachedFiles.update { it.filter { item -> item.id != file.id } }
+    }
+
+    fun clearAllAttachments() {
+        val current = mutableAttachedFiles.value
+        mutableAttachedFiles.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            current.forEach { file ->
+                file.localPath?.let { path ->
+                    runCatching {
+                        val f = File(path)
+                        if (f.exists() && f.parentFile?.name == "uploads") {
+                            f.delete()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun showModelSelector() {
