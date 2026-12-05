@@ -801,5 +801,18 @@
     <string name="perf_notice_both_body">Shizuku terputus dan TranHiber bernilai \"%1$s\". Terapkan ulang tuning Shizuku dan atur Baterai ke Tidak Dibatasi.</string>
     <string name="perf_notice_btn_recheck">Terapkan Ulang</string>
     <string name="perf_notice_btn_battery">Penggunaan Baterai</string>
+
+    <!-- Orchestrator Settings & Model Selector -->
+    <string name="settings_orchestrator_title">Pengaturan Orchestrator</string>
+    <string name="settings_orchestrator_card_title">Pasangan Planner &amp; Executor</string>
+    <string name="settings_orchestrator_desc">Pasangkan model planner bernalar tinggi dengan model executor yang cepat. Disimpan ke settings.json dan otomatis aktif di turn berikutnya.</string>
+    <string name="orchestrator_badge_label">Planner → Executor</string>
+    <string name="orchestrator_planner_label">Model Orchestrator (Planner)</string>
+    <string name="orchestrator_executor_label">Model Executor</string>
+    <string name="orchestrator_auto_option">Auto</string>
+    <string name="orchestrator_reset_auto">Reset ke Auto</string>
+    <string name="orchestrator_configure_btn">Atur</string>
+    <string name="orchestrator_enterprise_note">Gemini Enterprise otomatis memakai Carbon (High) → Hydrogen (High). Pemilihan role kustom hanya tersedia di Google AI Pro atau Ultra.</string>
+    <string name="orchestrator_empty_models_hint">Segarkan daftar model untuk mengatur role Planner dan Executor Orchestrator.</string>
 </resources>
 

@@ -25,6 +25,8 @@ import id.vern.antigravity.data.UserQuotaSummary
 import id.vern.antigravity.service.AgyModelsService
 import id.vern.antigravity.service.CliModel
 import id.vern.antigravity.service.CoreServerService
+import id.vern.antigravity.service.OrchestratorConfig
+import id.vern.antigravity.service.OrchestratorConfigService
 import id.vern.antigravity.service.PerformanceModeController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +54,9 @@ class SettingsPreferencesDelegate {
 
     private val mutableThinkingBudget = MutableStateFlow("")
     val thinkingBudget: StateFlow<String> = mutableThinkingBudget.asStateFlow()
+
+    private val mutableOrchestratorConfig = MutableStateFlow(OrchestratorConfig())
+    val orchestratorConfig: StateFlow<OrchestratorConfig> = mutableOrchestratorConfig.asStateFlow()
 
     private val mutableVerboseThinking = MutableStateFlow(false)
     val verboseThinking: StateFlow<Boolean> = mutableVerboseThinking.asStateFlow()
@@ -205,6 +210,25 @@ class SettingsPreferencesDelegate {
         mutableShizukuBackend.value = shizuku.backend
         mutableShizukuFallbackToShell.value = shizuku.fallbackToShell
 
+        val savedOrchPlanner = prefs.getString(AntigravityViewModel.KEY_ORCHESTRATOR_PLANNER_CLI_ID, "")?.trim().orEmpty()
+        val savedOrchExecutor = prefs.getString(AntigravityViewModel.KEY_ORCHESTRATOR_EXECUTOR_CLI_ID, "")?.trim().orEmpty()
+        val initialOrch = if (savedOrchPlanner.isNotBlank() || savedOrchExecutor.isNotBlank()) {
+            OrchestratorConfig(
+                plannerCliId = AgyModelsService.cleanModelId(savedOrchPlanner),
+                executorCliId = AgyModelsService.cleanModelId(savedOrchExecutor)
+            ).also { OrchestratorConfigService.saveToSettingsFiles(context, it) }
+        } else {
+            OrchestratorConfigService.loadFromSettingsFiles(context).also { fromDisk ->
+                if (fromDisk.isCustom) {
+                    prefs.edit()
+                        .putString(AntigravityViewModel.KEY_ORCHESTRATOR_PLANNER_CLI_ID, fromDisk.plannerCliId)
+                        .putString(AntigravityViewModel.KEY_ORCHESTRATOR_EXECUTOR_CLI_ID, fromDisk.executorCliId)
+                        .apply()
+                }
+            }
+        }
+        mutableOrchestratorConfig.value = initialOrch
+
         if (!savedWorkspace.isNullOrBlank() && File(savedWorkspace).exists()) {
             onWorkspaceLoaded(savedWorkspace)
         } else {
@@ -244,6 +268,47 @@ class SettingsPreferencesDelegate {
         mutableThinkingBudget.value = budget
         val prefs = context.getSharedPreferences(AntigravityViewModel.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(AntigravityViewModel.KEY_THINKING_BUDGET, budget).apply()
+    }
+
+    fun setOrchestratorConfig(
+        context: Context,
+        plannerCliId: String,
+        executorCliId: String,
+        cliModels: List<CliModel>,
+        onLog: (String, String) -> Unit
+    ) {
+        val cleanPlanner = AgyModelsService.cleanModelId(plannerCliId)
+        val cleanExecutor = AgyModelsService.cleanModelId(executorCliId)
+        val newConfig = OrchestratorConfig(
+            plannerCliId = cleanPlanner,
+            executorCliId = cleanExecutor
+        )
+        mutableOrchestratorConfig.value = newConfig
+
+        val prefs = context.getSharedPreferences(AntigravityViewModel.PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+            .putString(AntigravityViewModel.KEY_ORCHESTRATOR_PLANNER_CLI_ID, cleanPlanner)
+            .putString(AntigravityViewModel.KEY_ORCHESTRATOR_EXECUTOR_CLI_ID, cleanExecutor)
+
+        if (OrchestratorConfigService.isOrchestratorModel(mutableSelectedModelCliId.value, mutableSelectedModel.value)) {
+            val resolvedCliId = OrchestratorConfigService.resolveOrchestratorCliId(cleanPlanner, cliModels)
+                ?: mutableSelectedModelCliId.value
+            mutableSelectedModel.value = OrchestratorConfigService.ORCHESTRATOR_MODEL_ID
+            mutableThinkingBudget.value = ""
+            mutableSelectedModelCliId.value = resolvedCliId
+            editor.putString(AntigravityViewModel.KEY_SELECTED_MODEL, OrchestratorConfigService.ORCHESTRATOR_MODEL_ID)
+                .putString(AntigravityViewModel.KEY_THINKING_BUDGET, "")
+            if (resolvedCliId != null) {
+                editor.putString(AntigravityViewModel.KEY_SELECTED_MODEL_CLI_ID, resolvedCliId)
+            }
+        }
+        editor.apply()
+
+        OrchestratorConfigService.saveToSettingsFiles(context, newConfig)
+        onLog(
+            "Model",
+            "Orchestrator config updated: planner=${cleanPlanner.ifBlank { "auto" }}, executor=${cleanExecutor.ifBlank { "auto" }}"
+        )
     }
 
     fun setVerboseThinking(context: Context, verbose: Boolean) {

@@ -188,6 +188,7 @@ fun ChatScreen(
     val attachedFiles by viewModel.attachedFiles.collectAsStateWithLifecycle()
     val isExecuting by viewModel.isExecuting.collectAsStateWithLifecycle()
     val selectedModel by viewModel.selectedModel.collectAsStateWithLifecycle()
+    val orchestratorConfig by viewModel.orchestratorConfig.collectAsStateWithLifecycle()
     val thinkingBudget by viewModel.thinkingBudget.collectAsStateWithLifecycle()
     val verboseThinking by viewModel.verboseThinking.collectAsStateWithLifecycle()
     val userEmail by viewModel.userEmail.collectAsStateWithLifecycle()
@@ -2404,6 +2405,10 @@ fun ChatScreen(
             codeAssistTier = codeAssistTier,
             cliModels = cliModels,
             modelsErrorMessage = quotaErrorMessage,
+            orchestratorConfig = orchestratorConfig,
+            onOrchestratorConfigChanged = { plannerId, executorId ->
+                viewModel.setOrchestratorConfig(context, plannerId, executorId)
+            },
             onModelSelected = { model, thinking, cliId ->
                 viewModel.setModel(context, model, thinking, cliId)
             },

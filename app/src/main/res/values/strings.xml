@@ -801,5 +801,18 @@
     <string name="perf_notice_both_body">Shizuku is disconnected and TranHiber is \"%1$s\". Re-apply Shizuku tuning and set Battery Usage to Unrestricted.</string>
     <string name="perf_notice_btn_recheck">Re-apply</string>
     <string name="perf_notice_btn_battery">Battery Usage</string>
+
+    <!-- Orchestrator Settings & Model Selector -->
+    <string name="settings_orchestrator_title">Orchestrator Settings</string>
+    <string name="settings_orchestrator_card_title">Planner &amp; Executor Pair</string>
+    <string name="settings_orchestrator_desc">Pair a high-reasoning planner model with a fast executor model. Saved to settings.json and applied automatically on the next turn.</string>
+    <string name="orchestrator_badge_label">Planner → Executor</string>
+    <string name="orchestrator_planner_label">Orchestrator Model (Planner)</string>
+    <string name="orchestrator_executor_label">Executor Model</string>
+    <string name="orchestrator_auto_option">Auto</string>
+    <string name="orchestrator_reset_auto">Reset to Auto</string>
+    <string name="orchestrator_configure_btn">Configure</string>
+    <string name="orchestrator_enterprise_note">Gemini Enterprise uses Carbon (High) → Hydrogen (High) automatically. Custom role selection requires Google AI Pro or Ultra.</string>
+    <string name="orchestrator_empty_models_hint">Refresh models to configure Orchestrator planner and executor roles.</string>
 </resources>
 

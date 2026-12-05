@@ -199,6 +199,8 @@ class AntigravityViewModel : ViewModel() {
         const val KEY_WORKSPACE_PATH = "ag_workspace_path"
         const val KEY_SELECTED_MODEL = "ag_selected_model"
         const val KEY_SELECTED_MODEL_CLI_ID = "ag_selected_model_cli_id"
+        const val KEY_ORCHESTRATOR_PLANNER_CLI_ID = "ag_orchestrator_planner_cli_id"
+        const val KEY_ORCHESTRATOR_EXECUTOR_CLI_ID = "ag_orchestrator_executor_cli_id"
         const val KEY_CLI_MODELS_JSON = "ag_cli_models_json"
         const val KEY_CLI_MODELS_FETCHED_AT = "ag_cli_models_fetched_at"
         const val KEY_CLI_SLASH_COMMANDS = "ag_cli_slash_commands"
@@ -291,6 +293,7 @@ class AntigravityViewModel : ViewModel() {
     val selectedModel: StateFlow<String> = settingsPreferencesDelegate.selectedModel
     val selectedModelCliId: StateFlow<String?> = settingsPreferencesDelegate.selectedModelCliId
     val thinkingBudget: StateFlow<String> = settingsPreferencesDelegate.thinkingBudget
+    val orchestratorConfig: StateFlow<id.vern.antigravity.service.OrchestratorConfig> = settingsPreferencesDelegate.orchestratorConfig
     val verboseThinking: StateFlow<Boolean> = settingsPreferencesDelegate.verboseThinking
     val notifyOnCompletion: StateFlow<Boolean> = settingsPreferencesDelegate.notifyOnCompletion
     val keepBackgroundAlive: StateFlow<Boolean> = settingsPreferencesDelegate.keepBackgroundAlive
@@ -551,8 +554,25 @@ class AntigravityViewModel : ViewModel() {
     private fun reconcileSelectionWithCatalog(prefs: android.content.SharedPreferences, catalog: List<CliModel>) {
         if (catalog.isEmpty()) return
         val currentId = selectedModelCliId.value
-        if (currentId != null && catalog.any { it.cliId == currentId }) return
         val currentName = selectedModel.value
+        if (id.vern.antigravity.service.OrchestratorConfigService.isOrchestratorModel(currentId, currentName)) {
+            val resolved = id.vern.antigravity.service.OrchestratorConfigService.resolveOrchestratorCliId(
+                orchestratorConfig.value.plannerCliId,
+                catalog
+            )
+            if (resolved != null) {
+                settingsPreferencesDelegate.setSelectedModelDirect(id.vern.antigravity.service.OrchestratorConfigService.ORCHESTRATOR_MODEL_ID)
+                settingsPreferencesDelegate.setSelectedModelCliIdDirect(resolved)
+                settingsPreferencesDelegate.setThinkingBudgetDirect("")
+                prefs.edit()
+                    .putString(KEY_SELECTED_MODEL, id.vern.antigravity.service.OrchestratorConfigService.ORCHESTRATOR_MODEL_ID)
+                    .putString(KEY_SELECTED_MODEL_CLI_ID, resolved)
+                    .putString(KEY_THINKING_BUDGET, "")
+                    .apply()
+                return
+            }
+        }
+        if (currentId != null && catalog.any { it.cliId == currentId }) return
         val family = catalog.filter { it.displayName == currentName }
         val adopted = when {
             family.isNotEmpty() -> family.firstOrNull { it.effort.equals(thinkingBudget.value, ignoreCase = true) }
@@ -685,6 +705,17 @@ class AntigravityViewModel : ViewModel() {
 
     fun setModel(context: Context, model: String, budget: String = thinkingBudget.value, cliId: String? = null) =
         settingsPreferencesDelegate.setModel(context, model, budget, cliId, mutableUserQuotaSummary.value, ::addLog)
+
+    fun setOrchestratorConfig(context: Context, plannerCliId: String, executorCliId: String) {
+        val appCtx = context.applicationContext
+        settingsPreferencesDelegate.setOrchestratorConfig(
+            context = appCtx,
+            plannerCliId = plannerCliId,
+            executorCliId = executorCliId,
+            cliModels = mutableCliModels.value,
+            onLog = ::addLog
+        )
+    }
 
     fun setThinkingBudget(context: Context, budget: String) =
         settingsPreferencesDelegate.setThinkingBudget(context, budget)

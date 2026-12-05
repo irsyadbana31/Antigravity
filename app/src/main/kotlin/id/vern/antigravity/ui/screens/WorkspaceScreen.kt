@@ -121,6 +121,7 @@ fun WorkspaceScreen(
     val layoutDirection = LocalLayoutDirection.current
     var activeView by remember { mutableStateOf(ActiveToolView.CHAT) }
     val selectedModel by viewModel.selectedModel.collectAsStateWithLifecycle()
+    val orchestratorConfig by viewModel.orchestratorConfig.collectAsStateWithLifecycle()
     val thinkingBudget by viewModel.thinkingBudget.collectAsStateWithLifecycle()
     val userQuotaSummary by viewModel.userQuotaSummary.collectAsStateWithLifecycle()
     val codeAssistTier by viewModel.codeAssistTier.collectAsStateWithLifecycle()
@@ -873,6 +874,10 @@ fun WorkspaceScreen(
             codeAssistTier = codeAssistTier,
             cliModels = cliModels,
             modelsErrorMessage = quotaErrorMessage,
+            orchestratorConfig = orchestratorConfig,
+            onOrchestratorConfigChanged = { plannerId, executorId ->
+                viewModel.setOrchestratorConfig(context, plannerId, executorId)
+            },
             onModelSelected = { model, thinking, cliId ->
                 viewModel.setModel(context, model, thinking, cliId)
                 showModelDialog = false

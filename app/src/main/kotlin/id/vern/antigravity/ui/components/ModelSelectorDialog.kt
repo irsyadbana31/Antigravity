@@ -21,14 +21,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -71,6 +76,9 @@ import id.vern.antigravity.data.ModelAvailability
 import id.vern.antigravity.data.UserQuotaSummary
 import id.vern.antigravity.service.AgyModelsService
 import id.vern.antigravity.service.CliModel
+import id.vern.antigravity.service.OrchestratorConfig
+import id.vern.antigravity.service.OrchestratorConfigService
+import id.vern.antigravity.service.OrchestratorModelFamily
 import id.vern.antigravity.ui.theme.AntigravityGreen
 
 val ThinkingEfforts = listOf("Low", "Medium", "High")
@@ -197,6 +205,8 @@ fun ModelSelectorDialog(
     codeAssistTier: CodeAssistTier? = null,
     cliModels: List<CliModel> = emptyList(),
     modelsErrorMessage: String? = null,
+    orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
+    onOrchestratorConfigChanged: ((plannerCliId: String, executorCliId: String) -> Unit)? = null,
     onModelSelected: (model: String, thinking: String, cliId: String?) -> Unit,
     onDismissRequest: () -> Unit
 ) {
@@ -204,8 +214,23 @@ fun ModelSelectorDialog(
     var showUsageDialog by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val displayedModels = remember(cliModels) {
-        cliModels.toDisplayAiModels()
+    val hasOrchestrator = remember(cliModels) {
+        OrchestratorConfigService.hasOrchestratorSupport(cliModels)
+    }
+    val isOrchestratorSelected = remember(selectedModel) {
+        OrchestratorConfigService.isOrchestratorModel(selectedModel, selectedModel)
+    }
+    var orchestratorExpanded by remember(isOrchestratorSelected) {
+        mutableStateOf(isOrchestratorSelected)
+    }
+
+    val displayedModels = remember(cliModels, hasOrchestrator) {
+        val base = if (hasOrchestrator) {
+            cliModels.filterNot { OrchestratorConfigService.isOrchestratorModel(it.cliId, it.displayName) }
+        } else {
+            cliModels
+        }
+        base.toDisplayAiModels()
     }
 
     ModalBottomSheet(
@@ -269,10 +294,172 @@ fun ModelSelectorDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (hasOrchestrator) {
+                        val orchQuota = remember(userQuotaSummary) {
+                            getModelQuotaPercentage(OrchestratorConfigService.ORCHESTRATOR_MODEL_ID, userQuotaSummary)
+                        }
+                        val orchSummary = remember(orchestratorConfig, cliModels) {
+                            OrchestratorConfigService.formatPairSummary(orchestratorConfig, cliModels)
+                        }
+                        val isEnterpriseTier = codeAssistTier?.tierType == SubscriptionTierType.ENTERPRISE
+                        val orchCliId = remember(orchestratorConfig.plannerCliId, cliModels) {
+                            OrchestratorConfigService.resolveOrchestratorCliId(orchestratorConfig.plannerCliId, cliModels)
+                        }
+
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isOrchestratorSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
+                            ),
+                            border = if (isOrchestratorSelected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onModelSelected(
+                                        OrchestratorConfigService.ORCHESTRATOR_MODEL_ID,
+                                        "",
+                                        orchCliId
+                                    )
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_model_gemini),
+                                        contentDescription = null,
+                                        tint = if (isOrchestratorSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = OrchestratorConfigService.ORCHESTRATOR_MODEL_ID,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.orchestrator_badge_label),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    if (onOrchestratorConfigChanged != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { orchestratorExpanded = !orchestratorExpanded }
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Tune,
+                                                    contentDescription = stringResource(R.string.orchestrator_configure_btn),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Icon(
+                                                    imageVector = if (orchestratorExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isOrchestratorSelected) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = orchSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                val (orchPct, orchSub) = orchQuota
+                                if (orchPct != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "$orchPct% remaining",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (orchPct > 20) AntigravityGreen else MaterialTheme.colorScheme.error
+                                        )
+                                        if (!orchSub.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "· $orchSub",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (orchestratorExpanded && onOrchestratorConfigChanged != null) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    OrchestratorRoleConfigurator(
+                                        orchestratorConfig = orchestratorConfig,
+                                        cliModels = cliModels,
+                                        isEnterpriseTier = isEnterpriseTier,
+                                        onConfigChanged = { newPlanner, newExecutor ->
+                                            onOrchestratorConfigChanged(newPlanner, newExecutor)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     displayedModels.forEach { model ->
                         val isSelected = model.id.equals(selectedModel, ignoreCase = true) ||
                                 model.name.equals(selectedModel, ignoreCase = true) ||
@@ -802,4 +989,243 @@ private fun QuotaLimitItemRow(
         }
     }
 }
+
+@Composable
+fun OrchestratorRoleConfigurator(
+    orchestratorConfig: OrchestratorConfig,
+    cliModels: List<CliModel>,
+    isEnterpriseTier: Boolean = false,
+    onConfigChanged: (plannerCliId: String, executorCliId: String) -> Unit
+) {
+    val plannerFamilies = remember(cliModels) {
+        OrchestratorConfigService.plannerFamilies(cliModels)
+    }
+    val executorFamilies = remember(cliModels) {
+        OrchestratorConfigService.executorFamilies(cliModels)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (isEnterpriseTier) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.orchestrator_enterprise_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 15.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        if (plannerFamilies.isEmpty() && executorFamilies.isEmpty()) {
+            Text(
+                text = stringResource(R.string.orchestrator_empty_models_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return
+        }
+
+        OrchestratorRoleRow(
+            roleLabel = stringResource(R.string.orchestrator_planner_label),
+            selectedCliId = orchestratorConfig.plannerCliId,
+            families = plannerFamilies,
+            enabled = !isEnterpriseTier,
+            onSelectedCliId = { newPlanner ->
+                onConfigChanged(newPlanner, orchestratorConfig.executorCliId)
+            }
+        )
+
+        OrchestratorRoleRow(
+            roleLabel = stringResource(R.string.orchestrator_executor_label),
+            selectedCliId = orchestratorConfig.executorCliId,
+            families = executorFamilies,
+            enabled = !isEnterpriseTier,
+            onSelectedCliId = { newExecutor ->
+                onConfigChanged(orchestratorConfig.plannerCliId, newExecutor)
+            }
+        )
+
+        if (orchestratorConfig.isCustom && !isEnterpriseTier) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = { onConfigChanged("", "") },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.orchestrator_reset_auto),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrchestratorRoleRow(
+    roleLabel: String,
+    selectedCliId: String,
+    families: List<OrchestratorModelFamily>,
+    enabled: Boolean,
+    onSelectedCliId: (String) -> Unit
+) {
+    val activeFamily = remember(selectedCliId, families) {
+        families.firstOrNull { it.containsCliId(selectedCliId) }
+    }
+    val activeEffort = remember(selectedCliId, activeFamily) {
+        activeFamily?.effortForCliId(selectedCliId)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = roleLabel,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            val isAuto = selectedCliId.isBlank()
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isAuto) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(
+                    1.dp,
+                    if (isAuto) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = enabled) { onSelectedCliId("") }
+            ) {
+                Text(
+                    text = stringResource(R.string.orchestrator_auto_option),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isAuto) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isAuto) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            families.forEach { family ->
+                val isSelected = activeFamily?.displayName == family.displayName
+                val chipText = family.displayName
+                    .removePrefix("Gemini 4 ")
+                    .removePrefix("Gemini ")
+                    .trim()
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = enabled) {
+                            val nextId = family.cliIdFor(activeEffort) ?: return@clickable
+                            onSelectedCliId(nextId)
+                        }
+                ) {
+                    Text(
+                        text = chipText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        if (activeFamily != null && activeFamily.effortCliIds.size >= 2) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Effort",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(2.dp)
+                    ) {
+                        activeFamily.efforts.forEachIndexed { idx, effort ->
+                            val isEffortSelected = activeEffort.equals(effort, ignoreCase = true)
+                            if (idx > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 4.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (isEffortSelected) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent
+                                    )
+                                    .clickable(enabled = enabled) {
+                                        val nextId = activeFamily.cliIdFor(effort) ?: return@clickable
+                                        onSelectedCliId(nextId)
+                                    }
+                                    .padding(vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = effort,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isEffortSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isEffortSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

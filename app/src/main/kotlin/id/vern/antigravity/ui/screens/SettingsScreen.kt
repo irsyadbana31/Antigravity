@@ -64,6 +64,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import id.vern.antigravity.oauth.OAuthManager
 import id.vern.antigravity.service.AgyModelsService
+import id.vern.antigravity.service.OrchestratorConfigService
+import id.vern.antigravity.ui.components.OrchestratorRoleConfigurator
 import id.vern.antigravity.service.RuleItem
 import id.vern.antigravity.service.McpServerItem
 import id.vern.antigravity.ui.components.InstallationProgressDialog
@@ -1691,6 +1693,7 @@ fun ModelsAndUsageSettingsPage(
     val isQuotaLoading by viewModel.isQuotaLoading.collectAsStateWithLifecycle()
     val quotaErrorMessage by viewModel.quotaErrorMessage.collectAsStateWithLifecycle()
     val cliModels by viewModel.cliModels.collectAsStateWithLifecycle()
+    val orchestratorConfig by viewModel.orchestratorConfig.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit, userEmail) {
         if (userEmail != null) {
@@ -1919,6 +1922,58 @@ fun ModelsAndUsageSettingsPage(
                 }
                 Spacer(modifier = Modifier.height(20.dp))
             }
+
+            SettingsSectionTitle(title = stringResource(R.string.settings_orchestrator_title))
+            SettingsCard {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    val orchSummary = remember(orchestratorConfig, cliModels) {
+                        OrchestratorConfigService.formatPairSummary(orchestratorConfig, cliModels)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_orchestrator_card_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = orchSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.settings_orchestrator_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OrchestratorRoleConfigurator(
+                        orchestratorConfig = orchestratorConfig,
+                        cliModels = cliModels,
+                        isEnterpriseTier = codeAssistTier?.tierType == id.vern.antigravity.data.SubscriptionTierType.ENTERPRISE,
+                        onConfigChanged = { plannerId, executorId ->
+                            viewModel.setOrchestratorConfig(context, plannerId, executorId)
+                        }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(20.dp))
 
             SettingsSectionTitle(title = "Model Credits")
             SettingsCard {
