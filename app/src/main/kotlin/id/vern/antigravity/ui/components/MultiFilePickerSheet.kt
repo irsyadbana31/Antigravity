@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,11 +47,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -118,15 +122,45 @@ fun MultiFilePickerSheet(
         }
     }
 
+    var isRecentMode by remember { mutableStateOf(true) }
     var currentDir by remember { mutableStateOf(initialDir) }
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(PickerSortMode.NEWEST) }
     val selectedFiles = remember { mutableStateMapOf<String, File>() }
 
-    val remainingSlots = (maxAttachments - currentAttachmentCount).coerceAtLeast(0)
-    val entries = remember(currentDir, searchQuery, sortMode) {
-        AttachmentBatchHelper.listDirectoryEntries(currentDir, searchQuery, sortMode)
+    val recentRoots = remember(downloadDir, storageRoot, workspaceDir, homeDir) {
+        listOfNotNull(
+            downloadDir,
+            File(storageRoot, "Documents"),
+            File(storageRoot, "Pictures/Screenshots"),
+            File(storageRoot, "DCIM/Screenshots"),
+            File(storageRoot, "DCIM/Camera"),
+            File(storageRoot, "Pictures"),
+            workspaceDir,
+            homeDir
+        ).filter { it.exists() && it.isDirectory && it.canRead() }
     }
+
+    var recentFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var isLoadingRecent by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRecentMode, searchQuery, recentRoots) {
+        if (isRecentMode) {
+            isLoadingRecent = true
+            val scanned = withContext(Dispatchers.IO) {
+                AttachmentBatchHelper.listRecentFiles(recentRoots, query = searchQuery)
+            }
+            recentFiles = scanned
+            isLoadingRecent = false
+        }
+    }
+
+    val remainingSlots = (maxAttachments - currentAttachmentCount).coerceAtLeast(0)
+    val folderEntries = remember(isRecentMode, currentDir, searchQuery, sortMode) {
+        if (isRecentMode) emptyList()
+        else AttachmentBatchHelper.listDirectoryEntries(currentDir, searchQuery, sortMode)
+    }
+    val entries = if (isRecentMode) recentFiles else folderEntries
     val selectableFolderFiles = remember(entries, alreadyAttachedPaths) {
         entries.filter { it.isFile && it.absolutePath !in alreadyAttachedPaths }
     }
@@ -187,8 +221,32 @@ fun MultiFilePickerSheet(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
             ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isRecentMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isRecentMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            isRecentMode = true
+                            searchQuery = ""
+                        }
+                ) {
+                    Text(
+                        text = stringResource(R.string.picker_tab_recent),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isRecentMode) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isRecentMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
                 quickLocations.forEach { loc ->
-                    val isActive = currentDir.absolutePath == loc.dir.absolutePath
+                    val isActive = !isRecentMode && currentDir.absolutePath == loc.dir.absolutePath
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -200,6 +258,7 @@ fun MultiFilePickerSheet(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
+                                isRecentMode = false
                                 currentDir = loc.dir
                                 searchQuery = ""
                             }
@@ -272,34 +331,36 @@ fun MultiFilePickerSheet(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            sortMode = if (sortMode == PickerSortMode.NEWEST) PickerSortMode.NAME else PickerSortMode.NEWEST
-                        }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
+                if (!isRecentMode) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                sortMode = if (sortMode == PickerSortMode.NEWEST) PickerSortMode.NAME else PickerSortMode.NEWEST
+                            }
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Sort,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(
-                                if (sortMode == PickerSortMode.NEWEST) R.string.picker_sort_newest else R.string.picker_sort_name
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sort,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(
+                                    if (sortMode == PickerSortMode.NEWEST) R.string.picker_sort_newest else R.string.picker_sort_name
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -310,7 +371,7 @@ fun MultiFilePickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                val parent = currentDir.parentFile
+                val parent = if (!isRecentMode) currentDir.parentFile else null
                 if (parent != null && parent.canRead()) {
                     IconButton(
                         onClick = {
@@ -329,7 +390,7 @@ fun MultiFilePickerSheet(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 Text(
-                    text = currentDir.absolutePath,
+                    text = if (isRecentMode) stringResource(R.string.picker_recent_subtitle) else currentDir.absolutePath,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -365,7 +426,28 @@ fun MultiFilePickerSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
 
-            if (entries.isEmpty()) {
+            if (isRecentMode && isLoadingRecent && entries.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.picker_loading_recent),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else if (entries.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -477,10 +559,19 @@ fun MultiFilePickerSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val sizeText = AttachmentBatchHelper.formatFileSize(entry.length())
+                                    val subLabel = if (isRecentMode) {
+                                        val rel = AttachmentBatchHelper.formatRelativeParent(entry, storageRoot.absolutePath)
+                                        if (rel.isNotBlank()) "$sizeText · $rel" else sizeText
+                                    } else {
+                                        sizeText
+                                    }
                                     Text(
-                                        text = AttachmentBatchHelper.formatFileSize(entry.length()),
+                                        text = subLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 if (isAlreadyAttached) {

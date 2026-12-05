@@ -832,5 +832,8 @@
     <string name="picker_sort_newest">Terbaru</string>
     <string name="picker_sort_name">A-Z</string>
     <string name="picker_selected_summary">%1$d dipilih · sisa %2$d slot</string>
+    <string name="picker_tab_recent">Terbaru</string>
+    <string name="picker_recent_subtitle">Terbaru di Download, Dokumen, Screenshot &amp; Workspace</string>
+    <string name="picker_loading_recent">Memindai file terbaru…</string>
 </resources>
 

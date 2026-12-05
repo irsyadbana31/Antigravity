@@ -832,5 +832,8 @@
     <string name="picker_sort_newest">Newest</string>
     <string name="picker_sort_name">A-Z</string>
     <string name="picker_selected_summary">%1$d selected · %2$d slots left</string>
+    <string name="picker_tab_recent">Recent</string>
+    <string name="picker_recent_subtitle">Newest across Download, Docs, Screenshots &amp; Workspace</string>
+    <string name="picker_loading_recent">Scanning recent files…</string>
 </resources>
 

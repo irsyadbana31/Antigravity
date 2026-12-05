@@ -75,4 +75,49 @@ class AttachmentBatchHelperTest {
         assertEquals("application/json", AttachmentBatchHelper.guessMimeType("settings.json"))
         assertEquals("application/octet-stream", AttachmentBatchHelper.guessMimeType("archive.unknownbin"))
     }
+
+    @Test
+    fun listRecentFiles_aggregatesNewestAcrossRootsAndSkipsIgnoredDirs() {
+        val storage = tempFolder.newFolder("storage_emulated_0")
+        val download = File(storage, "Download").apply { mkdirs() }
+        val screenshots = File(storage, "Pictures/Screenshots").apply { mkdirs() }
+        val ignoredGit = File(download, ".git").apply { mkdirs() }
+        val ignoredNode = File(download, "node_modules").apply { mkdirs() }
+
+        val oldest = File(download, "old_report.pdf").apply {
+            writeText("old")
+            setLastModified(1_000L)
+        }
+        val mid = File(screenshots, "shot_1.png").apply {
+            writeText("mid")
+            setLastModified(5_000L)
+        }
+        val newest = File(download, "latest_log.txt").apply {
+            writeText("new")
+            setLastModified(9_000L)
+        }
+        File(ignoredGit, "config").apply {
+            writeText("git")
+            setLastModified(99_000L)
+        }
+        File(ignoredNode, "pkg.json").apply {
+            writeText("nm")
+            setLastModified(99_000L)
+        }
+
+        val recent = AttachmentBatchHelper.listRecentFiles(
+            roots = listOf(download, screenshots, download),
+            limit = 2
+        )
+        assertEquals(listOf(newest, mid), recent)
+
+        val filtered = AttachmentBatchHelper.listRecentFiles(
+            roots = listOf(download, screenshots),
+            query = "report"
+        )
+        assertEquals(listOf(oldest), filtered)
+
+        assertEquals("Download", AttachmentBatchHelper.formatRelativeParent(newest, storage.absolutePath))
+        assertEquals("Pictures/Screenshots", AttachmentBatchHelper.formatRelativeParent(mid, storage.absolutePath))
+    }
 }
