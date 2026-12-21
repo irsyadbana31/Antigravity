@@ -2020,16 +2020,27 @@ fun ModelsAndUsageSettingsPage(
                     )
                     SettingsCard {
                         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
-                            group.buckets.forEachIndexed { idx, bucket ->
-                                if (idx > 0) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
-                                }
-                                CircularQuotaRow(
-                                    label = bucket.displayName,
-                                    refreshText = bucket.description,
-                                    percentage = bucket.percentage,
-                                    disabled = bucket.disabled
+                            if (group.buckets.isEmpty()) {
+                                Text(
+                                    text = group.description?.takeIf { it.isNotBlank() }
+                                        ?: stringResource(R.string.usage_limits_no_buckets),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(vertical = 12.dp)
                                 )
+                            } else {
+                                group.buckets.forEachIndexed { idx, bucket ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+                                    }
+                                    CircularQuotaRow(
+                                        label = bucket.displayName,
+                                        refreshText = bucket.description,
+                                        percentage = bucket.percentage,
+                                        disabled = bucket.disabled
+                                    )
+                                }
                             }
                         }
                     }

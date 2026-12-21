@@ -155,6 +155,7 @@
     <string name="model_btn_view_usage">View Usage Limits</string>
     <string name="usage_limits_title">Usage &amp; Quota Limits</string>
     <string name="usage_limits_empty">No quota information available. Sign in with your Google account to view real-time quotas.</string>
+    <string name="usage_limits_no_buckets">Managed by your organization administrator. No reset timer applies.</string>
     <string name="usage_5h_limit">5-Hour Limit</string>
     <string name="usage_weekly_limit">Weekly Limit</string>
     <string name="provider_google">Google</string>

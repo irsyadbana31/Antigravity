@@ -37,6 +37,7 @@ data class AvailableModelInfo(
                 (query.contains("Flash", ignoreCase = true) && (modelId.contains("Flash", ignoreCase = true) || displayName.contains("Flash", ignoreCase = true))) ||
                 (query.contains("Neon", ignoreCase = true) && (modelId.contains("Neon", ignoreCase = true) || displayName.contains("Neon", ignoreCase = true))) ||
                 (query.contains("Hydrogen", ignoreCase = true) && (modelId.contains("Hydrogen", ignoreCase = true) || displayName.contains("Hydrogen", ignoreCase = true))) ||
+                (query.contains("Helium", ignoreCase = true) && (modelId.contains("Helium", ignoreCase = true) || displayName.contains("Helium", ignoreCase = true))) ||
                 (query.contains("Argon", ignoreCase = true) && (modelId.contains("Argon", ignoreCase = true) || displayName.contains("Argon", ignoreCase = true))) ||
                 (query.contains("Carbon", ignoreCase = true) && (modelId.contains("Carbon", ignoreCase = true) || displayName.contains("Carbon", ignoreCase = true))) ||
                 (query.contains("Orchestrator", ignoreCase = true) && (modelId.contains("Orchestrator", ignoreCase = true) || displayName.contains("Orchestrator", ignoreCase = true))) ||

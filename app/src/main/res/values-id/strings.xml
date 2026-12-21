@@ -155,6 +155,7 @@
     <string name="model_btn_view_usage">Lihat Batas Pemakaian</string>
     <string name="usage_limits_title">Batas Penggunaan &amp; Kuota</string>
     <string name="usage_limits_empty">Informasi kuota belum tersedia. Masuk dengan akun Google untuk melihat kuota secara real-time.</string>
+    <string name="usage_limits_no_buckets">Dikelola oleh administrator organisasi Anda. Tidak ada timer reset.</string>
     <string name="usage_5h_limit">Batas 5 Jam</string>
     <string name="usage_weekly_limit">Batas Mingguan</string>
     <string name="provider_google">Google</string>

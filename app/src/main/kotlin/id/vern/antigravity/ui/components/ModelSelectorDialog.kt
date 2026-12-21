@@ -180,7 +180,7 @@ internal fun getModelQuotaPercentage(
             val b = fiveHB ?: weeklyB
             Pair(b?.percentage, b?.subtext)
         }
-        modelId.contains("Hydrogen", ignoreCase = true) || modelId.contains("Carbon", ignoreCase = true) || modelId.contains("Orchestrator", ignoreCase = true) || modelId.contains("Gemini", ignoreCase = true) -> {
+        modelId.contains("Hydrogen", ignoreCase = true) || modelId.contains("Helium", ignoreCase = true) || modelId.contains("Carbon", ignoreCase = true) || modelId.contains("Orchestrator", ignoreCase = true) || modelId.contains("Gemini", ignoreCase = true) -> {
             val weeklyB = geminiGroup?.buckets?.firstOrNull { it.window.equals("weekly", ignoreCase = true) || it.bucketId.contains("weekly", ignoreCase = true) }
                 ?: geminiGroup?.buckets?.firstOrNull()
             val sub = weeklyB?.subtext ?: matchingAvail?.resetTime?.let { id.vern.antigravity.service.CloudCodeQuotaService.formatSubtext(it) }
@@ -885,19 +885,30 @@ private fun QuotaGroupCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                group.buckets.forEachIndexed { bucketIndex, bucket ->
-                    if (bucketIndex > 0) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f),
-                            modifier = Modifier.padding(vertical = 2.dp)
+                if (group.buckets.isEmpty()) {
+                    Text(
+                        text = group.description?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.usage_limits_no_buckets),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    group.buckets.forEachIndexed { bucketIndex, bucket ->
+                        if (bucketIndex > 0) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f),
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                        QuotaLimitItemRow(
+                            label = bucket.displayName,
+                            subtext = bucket.description.ifBlank { bucket.subtext ?: "" },
+                            percentage = bucket.percentage,
+                            disabled = bucket.disabled
                         )
                     }
-                    QuotaLimitItemRow(
-                        label = bucket.displayName,
-                        subtext = bucket.description.ifBlank { bucket.subtext ?: "" },
-                        percentage = bucket.percentage,
-                        disabled = bucket.disabled
-                    )
                 }
             }
         }
