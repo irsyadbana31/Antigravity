@@ -20,6 +20,7 @@ class OrchestratorConfigServiceTest {
         CliModel("gemini-4-neon-medium", "Gemini 4 Neon", "Gemini 4 Neon (Medium)", "Google", "Medium"),
         CliModel("gemini-4-neon-low", "Gemini 4 Neon", "Gemini 4 Neon (Low)", "Google", "Low"),
         CliModel("gemini-4-carbon-high", "Gemini 4 Carbon", "Gemini 4 Carbon (High)", "Google", "High"),
+        CliModel("gemini-4-helium-high", "Gemini 4 Helium", "Gemini 4 Helium (High)", "Google", "High"),
         CliModel("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen", "Gemini 4 Hydrogen (Medium)", "Google", "Medium"),
         CliModel("gemini-4-hydrogen-low", "Gemini 4 Hydrogen", "Gemini 4 Hydrogen (Low)", "Google", "Low"),
         CliModel("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", "Orchestrator (Neon)", "Google", ""),
@@ -35,7 +36,7 @@ class OrchestratorConfigServiceTest {
         val executors = OrchestratorConfigService.executorFamilies(sampleCatalog)
 
         assertEquals(listOf("Gemini 4 Neon", "Gemini 4 Carbon", "Claude Opus 5.5"), planners.map { it.displayName })
-        assertEquals(listOf("Gemini 4 Neon", "Gemini 4 Hydrogen", "Claude Sonnet 5.5"), executors.map { it.displayName })
+        assertEquals(listOf("Gemini 4 Neon", "Gemini 4 Helium", "Gemini 4 Hydrogen", "Claude Sonnet 5.5"), executors.map { it.displayName })
         assertTrue(planners.none { it.displayName.contains("Orchestrator", ignoreCase = true) })
         assertTrue(executors.none { it.displayName.contains("Orchestrator", ignoreCase = true) })
     }
@@ -72,14 +73,21 @@ class OrchestratorConfigServiceTest {
             OrchestratorConfigService.formatPairSummary(OrchestratorConfig(), sampleCatalog)
         )
         assertEquals(
-            "Carbon (High) → Hydrogen (Medium)",
+            "Carbon (High) & Hydrogen (Medium)",
             OrchestratorConfigService.formatPairSummary(
                 OrchestratorConfig("gemini-4-carbon-high", "gemini-4-hydrogen-medium"),
                 sampleCatalog
             )
         )
         assertEquals(
-            "Opus 5.5 (High) → Auto",
+            "Neon (Medium) & Helium (High)",
+            OrchestratorConfigService.formatPairSummary(
+                OrchestratorConfig("gemini-4-neon-medium", "gemini-4-helium-high"),
+                sampleCatalog
+            )
+        )
+        assertEquals(
+            "Opus 5.5 (High) & Auto",
             OrchestratorConfigService.formatPairSummary(
                 OrchestratorConfig("claude-opus-5-5-high", ""),
                 sampleCatalog

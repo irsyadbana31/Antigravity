@@ -73,7 +73,7 @@ object OrchestratorConfigService {
         val nonOrch = catalog.filterNot { isOrchestratorModel(it.cliId, it.displayName) }
         val preferred = nonOrch.filter { m ->
             val key = "${m.cliId} ${m.displayName}".lowercase()
-            key.contains("hydrogen") || key.contains("neon") || key.contains("sonnet") || key.contains("flash")
+            key.contains("hydrogen") || key.contains("helium") || key.contains("neon") || key.contains("sonnet") || key.contains("flash")
         }
         return groupToFamilies(if (preferred.isNotEmpty()) preferred else nonOrch)
     }
@@ -133,7 +133,7 @@ object OrchestratorConfigService {
         if (!config.isCustom) return "Auto (Default)"
         val p = shortModelLabel(config.plannerCliId, catalog, "Auto")
         val e = shortModelLabel(config.executorCliId, catalog, "Auto")
-        return "$p → $e"
+        return "$p & $e"
     }
 
     private val TRAILING_LABEL_EFFORT_REGEX = Regex("\\s*\\((Low|Medium|High|XHigh|Max)\\)\\s*$", RegexOption.IGNORE_CASE)
