@@ -11,6 +11,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import org.json.JSONObject
@@ -174,6 +175,44 @@ object CoreUpdateManager {
         return false
     }
 
+    internal fun archiveFile(cacheDir: File, version: String): File {
+        val safeVer = version.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
+        return File(cacheDir, "core_update_arm64_$safeVer.tar.gz")
+    }
+
+    internal fun verifySha512(file: File, expectedHex: String): Boolean {
+        val expected = expectedHex.trim().lowercase()
+        if (expected.isEmpty()) return true
+        if (!file.isFile) return false
+        return try {
+            val digest = MessageDigest.getInstance("SHA-512")
+            val buf = ByteArray(65536)
+            FileInputStream(file).use { input ->
+                var read: Int
+                while (input.read(buf).also { read = it } != -1) {
+                    digest.update(buf, 0, read)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            actual == expected
+        } catch (e: Exception) {
+            Log.w(TAG, "SHA-512 verification error: ${e.message}")
+            false
+        }
+    }
+
+    private fun cleanupStaleArchives(cacheDir: File, keepFile: File) {
+        val stale = cacheDir.listFiles { file ->
+            file.isFile &&
+                file.name.startsWith("core_update_arm64") &&
+                file.name.endsWith(".tar.gz") &&
+                file.name != keepFile.name
+        } ?: return
+        stale.forEach { file ->
+            try { file.delete() } catch (_: Exception) {}
+        }
+    }
+
     fun downloadAndApply(
         context: Context,
         updateInfo: CoreUpdateInfo,
@@ -186,7 +225,8 @@ object CoreUpdateManager {
         val prefixLib = File(BootstrapInstaller.prefixDir(context), "lib")
         val cacheDir = context.cacheDir
 
-        val tarGzFile = File(cacheDir, "core_update_arm64.tar.gz")
+        val tarGzFile = archiveFile(cacheDir, updateInfo.version)
+        cleanupStaleArchives(cacheDir, tarGzFile)
         val stagingFile = File(cacheDir, "agy.staging")
         val backupFile = File(engineDir, "bin/agy.bak")
 
@@ -203,7 +243,7 @@ object CoreUpdateManager {
                     onProgress(0.05f, "Connecting to update server (attempt $attempt/$maxAttempts)...")
                     onProgress(0.10f, "Downloading Core Engine (${updateInfo.version})...")
                     var lastReport = System.currentTimeMillis()
-                    downloadSucceeded = NetworkDownloader.downloadWithResume(
+                    val ok = NetworkDownloader.downloadWithResume(
                         url = updateInfo.url,
                         dest = tarGzFile,
                         maxAttempts = 1,
@@ -218,6 +258,24 @@ object CoreUpdateManager {
                             }
                         }
                     )
+                    if (ok) {
+                        if (verifySha512(tarGzFile, updateInfo.sha512)) {
+                            downloadSucceeded = true
+                        } else {
+                            Log.w(TAG, "SHA-512 mismatch on attempt $attempt/$maxAttempts for ${tarGzFile.name}; deleting and retrying")
+                            tarGzFile.delete()
+                            lastDownloadError = IllegalStateException("Downloaded archive failed SHA-512 checksum verification")
+                            if (attempt < maxAttempts) {
+                                onProgress(0.08f, "Archive corrupted (checksum mismatch), retrying...")
+                                try {
+                                    Thread.sleep(attempt * 1000L)
+                                } catch (ie: InterruptedException) {
+                                    Thread.currentThread().interrupt()
+                                    break
+                                }
+                            }
+                        }
+                    }
                 } catch (e: Exception) {
                     lastDownloadError = e
                     Log.w(TAG, "Core Engine download attempt $attempt/$maxAttempts failed: ${e.message}", e)
@@ -233,12 +291,15 @@ object CoreUpdateManager {
             }
 
             if (!downloadSucceeded) {
+                tarGzFile.delete()
                 throw IllegalStateException("Failed downloading core engine after $maxAttempts attempts: ${lastDownloadError?.message}", lastDownloadError)
             }
 
             onProgress(0.70f, "Extracting binary package...")
+            if (stagingFile.exists()) stagingFile.delete()
             var extracted = extractTarGzMember(tarGzFile, "antigravity", stagingFile)
             if (!extracted) {
+                if (stagingFile.exists()) stagingFile.delete()
                 val tarBin = File(BootstrapInstaller.prefixDir(context), "bin/tar")
                 if (tarBin.isFile) {
                     val pb = ProcessBuilder(
@@ -249,17 +310,22 @@ object CoreUpdateManager {
                         cacheDir.absolutePath,
                         "antigravity"
                     )
-                    pb.start().waitFor()
+                    val tarExit = pb.start().waitFor()
                     val fallbackFile = File(cacheDir, "antigravity")
-                    if (fallbackFile.isFile) {
-                        fallbackFile.copyTo(stagingFile, overwrite = true)
-                        fallbackFile.delete()
-                        extracted = true
+                    try {
+                        if (tarExit == 0 && fallbackFile.isFile) {
+                            fallbackFile.copyTo(stagingFile, overwrite = true)
+                            extracted = true
+                        }
+                    } finally {
+                        if (fallbackFile.exists()) fallbackFile.delete()
                     }
                 }
             }
 
             if (!extracted || !stagingFile.isFile || stagingFile.length() < 50_000_000L) {
+                stagingFile.delete()
+                tarGzFile.delete()
                 return Result.failure(Exception("Failed to extract valid core binary from archive"))
             }
 
@@ -267,6 +333,8 @@ object CoreUpdateManager {
             val header = ByteArray(4)
             FileInputStream(stagingFile).use { it.read(header) }
             if (header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte() || header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte()) {
+                stagingFile.delete()
+                tarGzFile.delete()
                 return Result.failure(Exception("Downloaded file is not a valid ELF binary"))
             }
 
@@ -377,6 +445,7 @@ object CoreUpdateManager {
 
                     if (entryName == memberName || entryName.endsWith("/$memberName")) {
                         destFile.parentFile?.mkdirs()
+                        var written = 0L
                         FileOutputStream(destFile).use { out ->
                             var remaining = entrySize
                             val buf = ByteArray(65536)
@@ -385,8 +454,13 @@ object CoreUpdateManager {
                                 val r = tarIn.read(buf, 0, toRead)
                                 if (r == -1) break
                                 out.write(buf, 0, r)
+                                written += r
                                 remaining -= r
                             }
+                        }
+                        if (written != entrySize) {
+                            destFile.delete()
+                            return false
                         }
                         return true
                     } else {
@@ -404,6 +478,7 @@ object CoreUpdateManager {
             }
         } catch (e: Exception) {
             Log.w(TAG, "extractTarGzMember failed: ${e.message}")
+            if (destFile.exists()) destFile.delete()
         }
         return false
     }
